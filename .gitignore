@@ -1,0 +1,39 @@
+# Binaries
+/backend/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Go
+/backend/vendor/
+*.coverprofile
+coverage.out
+coverage.html
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local / debug
+*.log
+tmp/
+temp/
