@@ -93,12 +93,15 @@ func NewService(
 }
 
 // GetQuota returns the user's configured group creation cap and current usage.
+// Expired 'creating' placeholders older than 5 minutes are ignored so abandoned
+// reservations cannot permanently consume the user's group quota.
 func (s *Service) GetQuota(ctx context.Context, userID uuid.UUID) (*Quota, error) {
 	var used int
 	if err := s.db.QueryRow(ctx, `
 		SELECT COUNT(*)::int
 		FROM groups
-		WHERE creator_id = $1 AND status IN ('creating', 'active')
+		WHERE creator_id = $1
+		  AND (status = 'active' OR (status = 'creating' AND created_at > NOW() - INTERVAL '5 minutes'))
 	`, userID).Scan(&used); err != nil {
 		return nil, err
 	}
@@ -197,7 +200,8 @@ func (s *Service) Create(ctx context.Context, creatorID uuid.UUID, bearerToken s
 }
 
 // Dissolve lets the original creator archive an empty group in Zuno after leaving in mgl-messaging,
-// freeing their creation quota slot. Fails with ErrGroupNotEmpty if other members remain.
+// freeing their creation quota slot. The actor must still be the sole remaining owner; transferring
+// ownership then leaving cannot reclaim the quota while other members remain.
 func (s *Service) Dissolve(ctx context.Context, actorID, convID uuid.UUID, bearerToken string) error {
 	if s.messagingEndpoint == "" || strings.TrimSpace(bearerToken) == "" {
 		return ErrMessagingUnavailable
@@ -219,8 +223,20 @@ func (s *Service) Dissolve(ctx context.Context, actorID, convID uuid.UUID, beare
 		return ErrForbidden
 	}
 
-	if err := s.leaveMessagingGroup(ctx, convID, actorID, bearerToken); err != nil {
+	members, err := s.getMessagingMembers(ctx, convID, bearerToken)
+	if err != nil {
 		return err
+	}
+	if len(members) > 1 {
+		return ErrGroupNotEmpty
+	}
+	if len(members) == 1 {
+		if members[0].UserID != actorID || members[0].MemberRole != "owner" {
+			return ErrForbidden
+		}
+		if err := s.leaveMessagingGroup(ctx, convID, actorID, bearerToken); err != nil {
+			return err
+		}
 	}
 
 	_, err = s.db.Exec(ctx, `
@@ -252,6 +268,15 @@ func (s *Service) reserveQuotaSlot(ctx context.Context, groupID, creatorID uuid.
 
 	if s.maxGroupsPerUser == 0 {
 		return time.Time{}, fmt.Errorf("%w: group creation is currently disabled", ErrQuotaExceeded)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM groups
+		WHERE creator_id = $1
+		  AND status = 'creating'
+		  AND created_at <= NOW() - INTERVAL '5 minutes'
+	`, creatorID); err != nil {
+		return time.Time{}, err
 	}
 
 	var used int
@@ -374,6 +399,44 @@ func (s *Service) createMessagingGroup(
 		return uuid.Nil, fmt.Errorf("%w: invalid response from mgl-messaging", ErrMessagingUnavailable)
 	}
 	return parsed.ConversationID, nil
+}
+
+type messagingMember struct {
+	UserID     uuid.UUID `json:"user_id"`
+	MemberRole string    `json:"member_role"`
+}
+
+func (s *Service) getMessagingMembers(ctx context.Context, convID uuid.UUID, bearerToken string) ([]messagingMember, error) {
+	path := fmt.Sprintf("%s/api/v1/conversations/%s/members", s.messagingEndpoint, convID.String())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMessagingUnavailable, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(bearerToken))
+	req.Header.Set("X-App-Key", appKeyZuno)
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMessagingUnavailable, err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var parsed struct {
+			Items []messagingMember `json:"items"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxUpstreamBytes)).Decode(&parsed); err != nil {
+			return nil, fmt.Errorf("%w: decode members: %w", ErrMessagingUnavailable, err)
+		}
+		return parsed.Items, nil
+	case http.StatusNotFound:
+		return nil, ErrNotFound
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, ErrForbidden
+	default:
+		return nil, fmt.Errorf("%w: members status %d", ErrMessagingUnavailable, resp.StatusCode)
+	}
 }
 
 func (s *Service) leaveMessagingGroup(ctx context.Context, convID, actorID uuid.UUID, bearerToken string) error {

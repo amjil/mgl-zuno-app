@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
             :class="{ primary: isPrivate }"
             @click="isPrivate = !isPrivate"
           >
-            {{ isPrivate ? 'ᠨᠢᠭᠤᠴᠠ' : 'ᠨᠡᠢᠲᠡ&#x202F;ᠳᠦ' }}
+            {{ isPrivate ? 'ᠨᠢᠭᠤᠴᠠ' : 'ᠨᠡᠢᠲᠡ\u202Fᠳᠦ' }}
           </button>
         </div>
 

@@ -1,10 +1,13 @@
-.PHONY: run test build migrate
+.PHONY: run test test-integration build migrate
 
 run:
 	go run ./cmd/server
 
 test:
 	go test -race ./...
+
+test-integration:
+	TEST_DATABASE_URL="$(DATABASE_URL)" go test -race -v ./internal/integration/...
 
 build:
 	go build -o bin/zuno-server ./cmd/server
