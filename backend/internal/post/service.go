@@ -1,0 +1,1026 @@
+package post
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"mgl-zuno-app/internal/storageclient"
+)
+
+var (
+	ErrInvalidInput       = errors.New("invalid input")
+	ErrForbidden          = errors.New("forbidden")
+	ErrNotFound           = errors.New("post not found")
+	ErrInvalidMedia       = errors.New("invalid or unauthorized media")
+	ErrStorageUnavailable = errors.New("storage service unavailable")
+)
+
+type AuthorSummary struct {
+	UserID       uuid.UUID  `json:"user_id"`
+	Username     string     `json:"username"`
+	DisplayName  string     `json:"display_name"`
+	AvatarFileID *uuid.UUID `json:"avatar_file_id,omitempty"`
+	AvatarURL    string     `json:"avatar_url,omitempty"`
+}
+
+type MediaItem struct {
+	ID           uuid.UUID       `json:"id"`
+	FileID       uuid.UUID       `json:"file_id"`
+	DisplayOrder int             `json:"display_order"`
+	AltText      string          `json:"alt_text,omitempty"`
+	URL          string          `json:"url,omitempty"`
+	ThumbnailURL string          `json:"thumbnail_url,omitempty"`
+	Metadata     json.RawMessage `json:"metadata,omitempty"`
+}
+
+type Post struct {
+	PostID        uuid.UUID     `json:"post_id"`
+	AuthorID      uuid.UUID     `json:"author_id"`
+	Author        AuthorSummary `json:"author"`
+	Content       string        `json:"content"`
+	Visibility    string        `json:"visibility"`
+	ReplyToPostID *uuid.UUID    `json:"reply_to_post_id,omitempty"`
+	QuotePostID   *uuid.UUID    `json:"quote_post_id,omitempty"`
+	Media         []MediaItem   `json:"media"`
+	ReplyCount    int64         `json:"reply_count"`
+	LikeCount     int64         `json:"like_count"`
+	RepostCount   int64         `json:"repost_count"`
+	IsLiked       bool          `json:"is_liked"`
+	IsReposted    bool          `json:"is_reposted"`
+	CreatedAt     time.Time     `json:"created_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
+}
+
+type MediaInput struct {
+	FileID  uuid.UUID `json:"file_id"`
+	AltText string    `json:"alt_text,omitempty"`
+}
+
+type CreateInput struct {
+	Content        string       `json:"content"`
+	Visibility     string       `json:"visibility,omitempty"`
+	ReplyToPostID  *uuid.UUID   `json:"reply_to_post_id,omitempty"`
+	QuotePostID    *uuid.UUID   `json:"quote_post_id,omitempty"`
+	Media          []MediaInput `json:"media,omitempty"`
+	IdempotencyKey string       `json:"-"`
+}
+
+type UpdateInput struct {
+	Content    *string `json:"content,omitempty"`
+	Visibility *string `json:"visibility,omitempty"`
+}
+
+type PageResult struct {
+	Items      []Post
+	NextCursor string
+	HasMore    bool
+}
+
+type Service struct {
+	db      *pgxpool.Pool
+	storage storageclient.Client
+}
+
+func NewService(db *pgxpool.Pool, storage storageclient.Client) *Service {
+	return &Service{db: db, storage: storage}
+}
+
+// Create creates a new post or reply atomically with media attachment verification and Idempotency-Key deduplication.
+func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput) (*Post, bool, error) {
+	content := strings.TrimSpace(in.Content)
+	if utf8.RuneCountInString(content) > MaxContentRunes {
+		return nil, false, fmt.Errorf("%w: content exceeds %d characters", ErrInvalidInput, MaxContentRunes)
+	}
+	if len(in.Media) > MaxMediaPerPost {
+		return nil, false, fmt.Errorf("%w: at most %d images allowed", ErrInvalidInput, MaxMediaPerPost)
+	}
+	if content == "" && len(in.Media) == 0 {
+		return nil, false, fmt.Errorf("%w: content or media is required", ErrInvalidInput)
+	}
+
+	vis := strings.ToLower(strings.TrimSpace(in.Visibility))
+	if vis == "" {
+		vis = "public"
+	}
+	if vis != "public" && vis != "followers" {
+		return nil, false, fmt.Errorf("%w: visibility must be public or followers", ErrInvalidInput)
+	}
+
+	clientPostID := strings.TrimSpace(in.IdempotencyKey)
+	if len(clientPostID) > 128 {
+		return nil, false, fmt.Errorf("%w: Idempotency-Key too long", ErrInvalidInput)
+	}
+
+	// Fast-path idempotency check before calling mgl-storage.
+	if clientPostID != "" {
+		if existingID, found, err := s.findExistingClientPost(ctx, authorID, clientPostID); err != nil {
+			return nil, false, err
+		} else if found {
+			p, err := s.Get(ctx, &authorID, existingID)
+			return p, false, err
+		}
+	}
+
+	// Validate and verify attached images via mgl-storage outside the DB transaction.
+	fileIDs := make([]uuid.UUID, 0, len(in.Media))
+	seenFiles := make(map[uuid.UUID]struct{}, len(in.Media))
+	for i := range in.Media {
+		in.Media[i].AltText = strings.TrimSpace(in.Media[i].AltText)
+		if utf8.RuneCountInString(in.Media[i].AltText) > MaxAltTextRunes {
+			return nil, false, fmt.Errorf("%w: alt_text exceeds %d characters", ErrInvalidInput, MaxAltTextRunes)
+		}
+		if in.Media[i].FileID == uuid.Nil {
+			return nil, false, ErrInvalidMedia
+		}
+		if _, dup := seenFiles[in.Media[i].FileID]; dup {
+			return nil, false, fmt.Errorf("%w: duplicate media file_id", ErrInvalidInput)
+		}
+		seenFiles[in.Media[i].FileID] = struct{}{}
+		fileIDs = append(fileIDs, in.Media[i].FileID)
+	}
+
+	var verifiedMeta map[uuid.UUID]storageclient.VerifiedMeta
+	if len(fileIDs) > 0 {
+		if s.storage == nil {
+			return nil, false, ErrStorageUnavailable
+		}
+		verifyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var verifyErr error
+		verifiedMeta, verifyErr = s.storage.VerifyImages(verifyCtx, authorID, fileIDs)
+		cancel()
+		if verifyErr != nil {
+			if errors.Is(verifyErr, storageclient.ErrInvalidAttachment) {
+				return nil, false, ErrInvalidMedia
+			}
+			return nil, false, ErrStorageUnavailable
+		}
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Re-check idempotency inside transaction against concurrent retries.
+	if clientPostID != "" {
+		var existingID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT post_id FROM posts
+			WHERE author_id = $1 AND client_post_id = $2
+		`, authorID, clientPostID).Scan(&existingID)
+		if err == nil {
+			_ = tx.Rollback(ctx)
+			p, getErr := s.Get(ctx, &authorID, existingID)
+			return p, false, getErr
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, err
+		}
+	}
+
+	// Validate reply target exists, is visible to author, and is not blocked.
+	if in.ReplyToPostID != nil {
+		if err := s.ensurePostInteractableTx(ctx, tx, authorID, *in.ReplyToPostID); err != nil {
+			return nil, false, err
+		}
+	}
+	if in.QuotePostID != nil {
+		if err := s.ensurePostInteractableTx(ctx, tx, authorID, *in.QuotePostID); err != nil {
+			return nil, false, err
+		}
+	}
+
+	postID := uuid.New()
+	searchText := buildPostSearchText(content, in.Media)
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO posts (
+			post_id, author_id, client_post_id, content, search_text,
+			visibility, reply_to_post_id, quote_post_id
+		)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8)
+	`, postID, authorID, clientPostID, content, searchText, vis, in.ReplyToPostID, in.QuotePostID)
+	if err != nil {
+		return nil, false, err
+	}
+
+	for idx, m := range in.Media {
+		metaJSON := json.RawMessage(`{}`)
+		if verifiedMeta != nil {
+			if vm, ok := verifiedMeta[m.FileID]; ok && vm.Metadata != nil {
+				if raw, mErr := json.Marshal(vm.Metadata); mErr == nil {
+					metaJSON = raw
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO post_media (id, post_id, owner_id, file_id, display_order, alt_text, metadata)
+			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+		`, uuid.New(), postID, authorID, m.FileID, idx, m.AltText, string(metaJSON)); err != nil {
+			return nil, false, err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET post_count = post_count + 1, updated_at = NOW()
+		WHERE user_id = $1
+	`, authorID); err != nil {
+		return nil, false, err
+	}
+
+	if in.ReplyToPostID != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE posts SET reply_count = reply_count + 1, updated_at = NOW()
+			WHERE post_id = $1 AND deleted_at IS NULL
+		`, *in.ReplyToPostID); err != nil {
+			return nil, false, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, false, err
+	}
+
+	p, err := s.Get(ctx, &authorID, postID)
+	return p, true, err
+}
+
+func (s *Service) Get(ctx context.Context, viewerID *uuid.UUID, postID uuid.UUID) (*Post, error) {
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	var p Post
+	err := s.db.QueryRow(ctx, `
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.post_id = $1
+		  AND p.deleted_at IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      p.visibility = 'public'
+		      OR p.author_id = $2
+		      OR (
+		          $2 <> '00000000-0000-0000-0000-000000000000'::uuid
+		          AND p.visibility = 'followers'
+		          AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.following_id = p.author_id)
+		      )
+		  )
+		  AND (
+		      $2 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR NOT EXISTS(
+		          SELECT 1 FROM user_blocks b
+		          WHERE (b.blocker_id = $2 AND b.blocked_id = p.author_id)
+		             OR (b.blocker_id = p.author_id AND b.blocked_id = $2)
+		      )
+		  )
+	`, postID, viewerUUID).Scan(
+		&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID,
+		&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	posts := []Post{p}
+	if err := s.hydratePosts(ctx, viewerID, posts); err != nil {
+		return nil, err
+	}
+	return &posts[0], nil
+}
+
+func (s *Service) Update(ctx context.Context, authorID, postID uuid.UUID, in UpdateInput) (*Post, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var (
+		ownerID    uuid.UUID
+		curContent string
+		curVis     string
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT author_id, content, visibility
+		FROM posts
+		WHERE post_id = $1 AND deleted_at IS NULL
+		FOR UPDATE
+	`, postID).Scan(&ownerID, &curContent, &curVis)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ownerID != authorID {
+		return nil, ErrForbidden
+	}
+
+	nextContent := curContent
+	if in.Content != nil {
+		c := strings.TrimSpace(*in.Content)
+		if utf8.RuneCountInString(c) > MaxContentRunes {
+			return nil, fmt.Errorf("%w: content exceeds %d characters", ErrInvalidInput, MaxContentRunes)
+		}
+		nextContent = c
+	}
+
+	nextVis := curVis
+	if in.Visibility != nil {
+		v := strings.ToLower(strings.TrimSpace(*in.Visibility))
+		if v != "public" && v != "followers" {
+			return nil, fmt.Errorf("%w: visibility must be public or followers", ErrInvalidInput)
+		}
+		nextVis = v
+	}
+
+	// Read media alt texts inside the same transaction to keep search_text accurate and avoid pool deadlock.
+	rows, err := tx.Query(ctx, `SELECT alt_text FROM post_media WHERE post_id = $1 ORDER BY display_order ASC`, postID)
+	if err != nil {
+		return nil, err
+	}
+	var mediaInputs []MediaInput
+	for rows.Next() {
+		var alt string
+		if scanErr := rows.Scan(&alt); scanErr != nil {
+			rows.Close()
+			return nil, scanErr
+		}
+		mediaInputs = append(mediaInputs, MediaInput{AltText: alt})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if nextContent == "" && len(mediaInputs) == 0 {
+		return nil, fmt.Errorf("%w: content cannot be empty on a text-only post", ErrInvalidInput)
+	}
+
+	searchText := buildPostSearchText(nextContent, mediaInputs)
+	if _, err := tx.Exec(ctx, `
+		UPDATE posts
+		SET content = $2, search_text = $3, visibility = $4, updated_at = NOW()
+		WHERE post_id = $1
+	`, postID, nextContent, searchText, nextVis); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, &authorID, postID)
+}
+
+// Delete soft-deletes a post, clears search_text, and decrements author/parent counters atomically.
+func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var (
+		ownerID uuid.UUID
+		replyTo *uuid.UUID
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT author_id, reply_to_post_id
+		FROM posts
+		WHERE post_id = $1 AND deleted_at IS NULL
+		FOR UPDATE
+	`, postID).Scan(&ownerID, &replyTo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if ownerID != authorID {
+		return ErrForbidden
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE posts
+		SET deleted_at = NOW(), search_text = '', updated_at = NOW()
+		WHERE post_id = $1 AND deleted_at IS NULL
+	`, postID); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET post_count = GREATEST(post_count - 1, 0), updated_at = NOW()
+		WHERE user_id = $1
+	`, authorID); err != nil {
+		return err
+	}
+
+	if replyTo != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE posts
+			SET reply_count = GREATEST(reply_count - 1, 0), updated_at = NOW()
+			WHERE post_id = $1
+		`, *replyTo); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+// Like records an idempotent like and increments like_count atomically.
+func (s *Service) Like(ctx context.Context, userID, postID uuid.UUID) (int64, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	if err := s.ensurePostInteractableTx(ctx, tx, userID, postID); err != nil {
+		return 0, err
+	}
+
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO post_likes (user_id, post_id)
+		VALUES ($1, $2)
+		ON CONFLICT (user_id, post_id) DO NOTHING
+	`, userID, postID)
+	if err != nil {
+		return 0, err
+	}
+
+	var likeCount int64
+	if tag.RowsAffected() > 0 {
+		err = tx.QueryRow(ctx, `
+			UPDATE posts SET like_count = like_count + 1
+			WHERE post_id = $1
+			RETURNING like_count
+		`, postID).Scan(&likeCount)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT like_count FROM posts WHERE post_id = $1`, postID).Scan(&likeCount)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return likeCount, nil
+}
+
+// Unlike removes an existing like idempotently and decrements like_count atomically.
+func (s *Service) Unlike(ctx context.Context, userID, postID uuid.UUID) (int64, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM posts WHERE post_id = $1 AND deleted_at IS NULL)`, postID).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, ErrNotFound
+	}
+
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM post_likes
+		WHERE user_id = $1 AND post_id = $2
+	`, userID, postID)
+	if err != nil {
+		return 0, err
+	}
+
+	var likeCount int64
+	if tag.RowsAffected() > 0 {
+		err = tx.QueryRow(ctx, `
+			UPDATE posts SET like_count = GREATEST(like_count - 1, 0)
+			WHERE post_id = $1
+			RETURNING like_count
+		`, postID).Scan(&likeCount)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT like_count FROM posts WHERE post_id = $1`, postID).Scan(&likeCount)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return likeCount, nil
+}
+
+// ListReplies returns ascending chronological replies for postID.
+func (s *Service) ListReplies(ctx context.Context, viewerID *uuid.UUID, postID uuid.UUID, limit int, rawCursor string) (*PageResult, error) {
+	// Ensure caller can view parent post first.
+	if _, err := s.Get(ctx, viewerID, postID); err != nil {
+		return nil, err
+	}
+	limit = clampLimit(limit)
+	cur, err := DecodeCursor(rawCursor)
+	if err != nil {
+		return nil, err
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	args := []any{postID, viewerUUID}
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.reply_to_post_id = $1
+		  AND p.deleted_at IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      p.visibility = 'public'
+		      OR p.author_id = $2
+		      OR (
+		          $2 <> '00000000-0000-0000-0000-000000000000'::uuid
+		          AND p.visibility = 'followers'
+		          AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.following_id = p.author_id)
+		      )
+		  )
+		  AND (
+		      $2 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR NOT EXISTS(
+		          SELECT 1 FROM user_blocks b
+		          WHERE (b.blocker_id = $2 AND b.blocked_id = p.author_id)
+		             OR (b.blocker_id = p.author_id AND b.blocked_id = $2)
+		      )
+		  )
+	`)
+	if cur != nil {
+		args = append(args, cur.CreatedAt, cur.PostID)
+		sb.WriteString(` AND (p.created_at, p.post_id) > ($3, $4)`)
+	}
+	args = append(args, limit+1)
+	if cur != nil {
+		sb.WriteString(` ORDER BY p.created_at ASC, p.post_id ASC LIMIT $5`)
+	} else {
+		sb.WriteString(` ORDER BY p.created_at ASC, p.post_id ASC LIMIT $3`)
+	}
+
+	return s.scanAndPaginate(ctx, viewerID, sb.String(), args, limit)
+}
+
+// ListByAuthor returns top-level posts authored by targetAuthorID visible to viewerID.
+func (s *Service) ListByAuthor(ctx context.Context, viewerID *uuid.UUID, targetAuthorID uuid.UUID, limit int, rawCursor string) (*PageResult, error) {
+	limit = clampLimit(limit)
+	cur, err := DecodeCursor(rawCursor)
+	if err != nil {
+		return nil, err
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	args := []any{targetAuthorID, viewerUUID}
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.author_id = $1
+		  AND p.deleted_at IS NULL
+		  AND p.reply_to_post_id IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      p.visibility = 'public'
+		      OR p.author_id = $2
+		      OR (
+		          $2 <> '00000000-0000-0000-0000-000000000000'::uuid
+		          AND p.visibility = 'followers'
+		          AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.following_id = p.author_id)
+		      )
+		  )
+		  AND (
+		      $2 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR NOT EXISTS(
+		          SELECT 1 FROM user_blocks b
+		          WHERE (b.blocker_id = $2 AND b.blocked_id = p.author_id)
+		             OR (b.blocker_id = p.author_id AND b.blocked_id = $2)
+		      )
+		  )
+	`)
+	if cur != nil {
+		args = append(args, cur.CreatedAt, cur.PostID)
+		sb.WriteString(` AND (p.created_at, p.post_id) < ($3, $4)`)
+	}
+	args = append(args, limit+1)
+	if cur != nil {
+		sb.WriteString(` ORDER BY p.created_at DESC, p.post_id DESC LIMIT $5`)
+	} else {
+		sb.WriteString(` ORDER BY p.created_at DESC, p.post_id DESC LIMIT $3`)
+	}
+
+	return s.scanAndPaginate(ctx, viewerID, sb.String(), args, limit)
+}
+
+// FollowingFeed returns top-level posts from followed accounts plus the user's own posts, newest first.
+func (s *Service) FollowingFeed(ctx context.Context, viewerID uuid.UUID, limit int, rawCursor string) (*PageResult, error) {
+	limit = clampLimit(limit)
+	cur, err := DecodeCursor(rawCursor)
+	if err != nil {
+		return nil, err
+	}
+
+	args := []any{viewerID}
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.deleted_at IS NULL
+		  AND p.reply_to_post_id IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      p.author_id = $1
+		      OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.following_id = p.author_id)
+		  )
+		  AND NOT EXISTS(
+		      SELECT 1 FROM user_blocks b
+		      WHERE (b.blocker_id = $1 AND b.blocked_id = p.author_id)
+		         OR (b.blocker_id = p.author_id AND b.blocked_id = $1)
+		  )
+		  AND NOT EXISTS(
+		      SELECT 1 FROM user_mutes m
+		      WHERE m.muter_id = $1 AND m.muted_id = p.author_id
+		  )
+	`)
+	if cur != nil {
+		args = append(args, cur.CreatedAt, cur.PostID)
+		sb.WriteString(` AND (p.created_at, p.post_id) < ($2, $3)`)
+	}
+	args = append(args, limit+1)
+	if cur != nil {
+		sb.WriteString(` ORDER BY p.created_at DESC, p.post_id DESC LIMIT $4`)
+	} else {
+		sb.WriteString(` ORDER BY p.created_at DESC, p.post_id DESC LIMIT $2`)
+	}
+
+	return s.scanAndPaginate(ctx, &viewerID, sb.String(), args, limit)
+}
+
+// ExploreFeed returns recent public top-level posts excluding blocked/muted users.
+func (s *Service) ExploreFeed(ctx context.Context, viewerID *uuid.UUID, limit int, rawCursor string) (*PageResult, error) {
+	limit = clampLimit(limit)
+	cur, err := DecodeCursor(rawCursor)
+	if err != nil {
+		return nil, err
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	args := []any{viewerUUID}
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.deleted_at IS NULL
+		  AND p.visibility = 'public'
+		  AND p.reply_to_post_id IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      $1 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR (
+		          NOT EXISTS(
+		              SELECT 1 FROM user_blocks b
+		              WHERE (b.blocker_id = $1 AND b.blocked_id = p.author_id)
+		                 OR (b.blocker_id = p.author_id AND b.blocked_id = $1)
+		          )
+		          AND NOT EXISTS(
+		              SELECT 1 FROM user_mutes m
+		              WHERE m.muter_id = $1 AND m.muted_id = p.author_id
+		          )
+		      )
+		  )
+	`)
+	if cur != nil {
+		args = append(args, cur.CreatedAt, cur.PostID)
+		sb.WriteString(` AND (p.created_at, p.post_id) < ($2, $3)`)
+	}
+	args = append(args, limit+1)
+	if cur != nil {
+		sb.WriteString(` ORDER BY p.created_at DESC, p.post_id DESC LIMIT $4`)
+	} else {
+		sb.WriteString(` ORDER BY p.created_at DESC, p.post_id DESC LIMIT $2`)
+	}
+
+	return s.scanAndPaginate(ctx, viewerID, sb.String(), args, limit)
+}
+
+func (s *Service) scanAndPaginate(ctx context.Context, viewerID *uuid.UUID, query string, args []any, limit int) (*PageResult, error) {
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	posts := make([]Post, 0, limit+1)
+	for rows.Next() {
+		var p Post
+		if err := rows.Scan(
+			&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID,
+			&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		posts = append(posts, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	hasMore := len(posts) > limit
+	var nextCursor string
+	if hasMore {
+		posts = posts[:limit]
+		last := posts[len(posts)-1]
+		nextCursor = EncodeCursor(last.CreatedAt, last.PostID)
+	}
+
+	if err := s.hydratePosts(ctx, viewerID, posts); err != nil {
+		return nil, err
+	}
+
+	return &PageResult{
+		Items:      posts,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
+}
+
+// hydratePosts batch-loads authors, media attachments, and viewer like/repost flags without N+1 queries.
+func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts []Post) error {
+	if len(posts) == 0 {
+		return nil
+	}
+
+	postIDs := make([]uuid.UUID, len(posts))
+	authorSet := make(map[uuid.UUID]struct{}, len(posts))
+	authorIDs := make([]uuid.UUID, 0, len(posts))
+	for i := range posts {
+		posts[i].Media = []MediaItem{}
+		postIDs[i] = posts[i].PostID
+		if _, ok := authorSet[posts[i].AuthorID]; !ok {
+			authorSet[posts[i].AuthorID] = struct{}{}
+			authorIDs = append(authorIDs, posts[i].AuthorID)
+		}
+	}
+
+	// 1. Authors
+	authors := make(map[uuid.UUID]AuthorSummary, len(authorIDs))
+	aRows, err := s.db.Query(ctx, `
+		SELECT user_id, username, display_name, avatar_file_id
+		FROM users
+		WHERE user_id = ANY($1)
+	`, authorIDs)
+	if err != nil {
+		return err
+	}
+	for aRows.Next() {
+		var a AuthorSummary
+		if err := aRows.Scan(&a.UserID, &a.Username, &a.DisplayName, &a.AvatarFileID); err != nil {
+			aRows.Close()
+			return err
+		}
+		if s.storage != nil && a.AvatarFileID != nil {
+			a.AvatarURL = s.storage.BuildImageURL(*a.AvatarFileID, "thumbnail", viewerID, false)
+		}
+		authors[a.UserID] = a
+	}
+	aRows.Close()
+	if err := aRows.Err(); err != nil {
+		return err
+	}
+
+	// 2. Media
+	mediaByPost := make(map[uuid.UUID][]MediaItem, len(postIDs))
+	mRows, err := s.db.Query(ctx, `
+		SELECT id, post_id, file_id, display_order, alt_text, metadata
+		FROM post_media
+		WHERE post_id = ANY($1)
+		ORDER BY post_id, display_order ASC
+	`, postIDs)
+	if err != nil {
+		return err
+	}
+	for mRows.Next() {
+		var (
+			postID uuid.UUID
+			m      MediaItem
+			meta   []byte
+		)
+		if err := mRows.Scan(&m.ID, &postID, &m.FileID, &m.DisplayOrder, &m.AltText, &meta); err != nil {
+			mRows.Close()
+			return err
+		}
+		if len(meta) > 0 && string(meta) != "{}" {
+			m.Metadata = json.RawMessage(meta)
+		}
+		mediaByPost[postID] = append(mediaByPost[postID], m)
+	}
+	mRows.Close()
+	if err := mRows.Err(); err != nil {
+		return err
+	}
+
+	// 3. Viewer like/repost state
+	likedSet := make(map[uuid.UUID]bool)
+	repostedSet := make(map[uuid.UUID]bool)
+	if viewerID != nil && *viewerID != uuid.Nil {
+		lRows, err := s.db.Query(ctx, `
+			SELECT post_id FROM post_likes
+			WHERE user_id = $1 AND post_id = ANY($2)
+		`, *viewerID, postIDs)
+		if err != nil {
+			return err
+		}
+		for lRows.Next() {
+			var pid uuid.UUID
+			if err := lRows.Scan(&pid); err != nil {
+				lRows.Close()
+				return err
+			}
+			likedSet[pid] = true
+		}
+		lRows.Close()
+		if err := lRows.Err(); err != nil {
+			return err
+		}
+
+		rRows, err := s.db.Query(ctx, `
+			SELECT post_id FROM post_reposts
+			WHERE user_id = $1 AND post_id = ANY($2)
+		`, *viewerID, postIDs)
+		if err != nil {
+			return err
+		}
+		for rRows.Next() {
+			var pid uuid.UUID
+			if err := rRows.Scan(&pid); err != nil {
+				rRows.Close()
+				return err
+			}
+			repostedSet[pid] = true
+		}
+		rRows.Close()
+		if err := rRows.Err(); err != nil {
+			return err
+		}
+	}
+
+	for i := range posts {
+		if a, ok := authors[posts[i].AuthorID]; ok {
+			posts[i].Author = a
+		}
+		needsGrant := posts[i].Visibility == "followers"
+		if items, ok := mediaByPost[posts[i].PostID]; ok {
+			for j := range items {
+				if s.storage != nil {
+					itemPrivate := needsGrant || isPrivateMediaMeta(items[j].Metadata)
+					items[j].URL = s.storage.BuildImageURL(items[j].FileID, "medium", viewerID, itemPrivate)
+					items[j].ThumbnailURL = s.storage.BuildImageURL(items[j].FileID, "thumbnail", viewerID, itemPrivate)
+				}
+			}
+			posts[i].Media = items
+		}
+		posts[i].IsLiked = likedSet[posts[i].PostID]
+		posts[i].IsReposted = repostedSet[posts[i].PostID]
+	}
+	return nil
+}
+
+func (s *Service) ensurePostInteractableTx(ctx context.Context, tx pgx.Tx, actorID, postID uuid.UUID) error {
+	var (
+		authorID   uuid.UUID
+		visibility string
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT p.author_id, p.visibility
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.post_id = $1 AND p.deleted_at IS NULL AND u.status = 'active'
+	`, postID).Scan(&authorID, &visibility)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if authorID == actorID {
+		return nil
+	}
+
+	var blocked bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM user_blocks
+			WHERE (blocker_id = $1 AND blocked_id = $2)
+			   OR (blocker_id = $2 AND blocked_id = $1)
+		)
+	`, actorID, authorID).Scan(&blocked); err != nil {
+		return err
+	}
+	if blocked {
+		return ErrForbidden
+	}
+
+	if visibility == "followers" {
+		var follows bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS(SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = $2)
+		`, actorID, authorID).Scan(&follows); err != nil {
+			return err
+		}
+		if !follows {
+			return ErrForbidden
+		}
+	}
+	return nil
+}
+
+func (s *Service) findExistingClientPost(ctx context.Context, authorID uuid.UUID, clientPostID string) (uuid.UUID, bool, error) {
+	var id uuid.UUID
+	err := s.db.QueryRow(ctx, `
+		SELECT post_id FROM posts
+		WHERE author_id = $1 AND client_post_id = $2
+	`, authorID, clientPostID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return id, true, nil
+}
+
+func buildPostSearchText(content string, media []MediaInput) string {
+	var parts []string
+	if content != "" {
+		parts = append(parts, content)
+	}
+	for _, m := range media {
+		if m.AltText != "" {
+			parts = append(parts, m.AltText)
+		}
+	}
+	return NormalizeSearchText(strings.Join(parts, " "))
+}
+
+func isPrivateMediaMeta(meta json.RawMessage) bool {
+	if len(meta) == 0 {
+		return false
+	}
+	var m map[string]any
+	if err := json.Unmarshal(meta, &m); err != nil {
+		return false
+	}
+	v, _ := m["visibility"].(string)
+	return strings.EqualFold(v, "private")
+}
+
+func clampLimit(limit int) int {
+	if limit <= 0 {
+		return DefaultPageLimit
+	}
+	if limit > MaxPageLimit {
+		return MaxPageLimit
+	}
+	return limit
+}
