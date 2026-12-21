@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"mgl-zuno-app/internal/events"
 )
 
 var (
@@ -206,7 +208,10 @@ func (s *Service) ResolveReport(ctx context.Context, reportID uuid.UUID, in Reso
 		return nil, err
 	}
 
-	var disabledUserID uuid.UUID
+	var (
+		disabledUserID uuid.UUID
+		enqueuedEvent  bool
+	)
 
 	switch action {
 	case "hide_post":
@@ -235,30 +240,71 @@ func (s *Service) ResolveReport(ctx context.Context, reportID uuid.UUID, in Reso
 				RETURNING author_id, reply_to_post_id, quote_post_id
 			`, targetPostID).Scan(&authorID, &replyTo, &quoteTo)
 			if err == nil {
-				_, _ = tx.Exec(ctx, `UPDATE users SET post_count = GREATEST(post_count - 1, 0) WHERE user_id = $1`, authorID)
+				if _, err := tx.Exec(ctx, `
+					UPDATE users SET post_count = GREATEST(post_count - 1, 0), updated_at = NOW()
+					WHERE user_id = $1
+				`, authorID); err != nil {
+					return nil, err
+				}
 				if replyTo != nil {
-					_, _ = tx.Exec(ctx, `UPDATE posts SET reply_count = GREATEST(reply_count - 1, 0) WHERE post_id = $1`, *replyTo)
+					if _, err := tx.Exec(ctx, `
+						UPDATE posts SET reply_count = GREATEST(reply_count - 1, 0), updated_at = NOW()
+						WHERE post_id = $1
+					`, *replyTo); err != nil {
+						return nil, err
+					}
 				}
 				if quoteTo != nil {
-					_, _ = tx.Exec(ctx, `UPDATE posts SET repost_count = GREATEST(repost_count - 1, 0) WHERE post_id = $1`, *quoteTo)
+					if _, err := tx.Exec(ctx, `
+						UPDATE posts SET repost_count = GREATEST(repost_count - 1, 0), updated_at = NOW()
+						WHERE post_id = $1
+					`, *quoteTo); err != nil {
+						return nil, err
+					}
 				}
-				_, _ = tx.Exec(ctx, `DELETE FROM post_mentions WHERE post_id = $1`, targetPostID)
-				tagRows, qErr := tx.Query(ctx, `DELETE FROM post_hashtags WHERE post_id = $1 RETURNING hashtag_id`, targetPostID)
-				if qErr == nil {
-					var tagIDs []uuid.UUID
-					for tagRows.Next() {
-						var tid uuid.UUID
-						if tagRows.Scan(&tid) == nil {
-							tagIDs = append(tagIDs, tid)
-						}
+				if _, err := tx.Exec(ctx, `DELETE FROM post_mentions WHERE post_id = $1`, targetPostID); err != nil {
+					return nil, err
+				}
+
+				tagRows, err := tx.Query(ctx, `
+					DELETE FROM post_hashtags WHERE post_id = $1 RETURNING hashtag_id
+				`, targetPostID)
+				if err != nil {
+					return nil, err
+				}
+				var tagIDs []uuid.UUID
+				for tagRows.Next() {
+					var tid uuid.UUID
+					if scanErr := tagRows.Scan(&tid); scanErr != nil {
+						tagRows.Close()
+						return nil, scanErr
 					}
-					tagRows.Close()
-					if len(tagIDs) > 0 {
-						_, _ = tx.Exec(ctx, `
-							UPDATE hashtags SET post_count = GREATEST(post_count - 1, 0)
-							WHERE hashtag_id = ANY($1)
-						`, tagIDs)
+					tagIDs = append(tagIDs, tid)
+				}
+				tagRows.Close()
+				if err := tagRows.Err(); err != nil {
+					return nil, err
+				}
+				if len(tagIDs) > 0 {
+					if _, err := tx.Exec(ctx, `
+						UPDATE hashtags SET post_count = GREATEST(post_count - 1, 0)
+						WHERE hashtag_id IN (
+							SELECT hashtag_id FROM hashtags WHERE hashtag_id = ANY($1) ORDER BY hashtag_id FOR UPDATE
+						)
+					`, tagIDs); err != nil {
+						return nil, err
 					}
+				}
+
+				if s.pub != nil {
+					if err := s.pub.Enqueue(ctx, tx, events.SubjectPostDeleted, map[string]any{
+						"post_id":   targetPostID,
+						"author_id": authorID,
+						"moderated": true,
+					}); err != nil {
+						return nil, err
+					}
+					enqueuedEvent = true
 				}
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return nil, err
@@ -289,6 +335,9 @@ func (s *Service) ResolveReport(ctx context.Context, reportID uuid.UUID, in Reso
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	if enqueuedEvent && s.pub != nil {
+		s.pub.Notify()
 	}
 	if disabledUserID != uuid.Nil && s.invalidator != nil {
 		s.invalidator.InvalidateUser(disabledUserID)

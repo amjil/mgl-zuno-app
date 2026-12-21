@@ -125,7 +125,7 @@ function isMongolian(text: string): boolean {
       </div>
 
       <p v-if="profile.is_blocked && !isOwnProfile" class="zuno-profile-bio mn-text">
-        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
+        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ\u202Fᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
       </p>
 
       <p

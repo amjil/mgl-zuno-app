@@ -1653,12 +1653,40 @@ mgl-candidates[variant="bar"] {
   box-sizing: border-box;
 }
 
+/* Unavailable media & DM status helpers */
+.zuno-media-cell.is-unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  color: var(--mn-muted);
+  font-size: 13.5px;
+  cursor: default;
+}
+
+.zuno-dm-recalled {
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--mn-muted);
+  opacity: 0.78;
+}
+
+.zuno-dm-status {
+  writing-mode: horizontal-tb;
+  margin-top: 0.35rem;
+  font-family: var(--mn-font-ui);
+  font-size: 11px;
+  color: var(--mn-muted);
+}
+
+/* Fixed vertical-lr Notification Drawer */
 .zuno-notif-drawer {
   writing-mode: vertical-lr;
   -webkit-writing-mode: vertical-lr;
   text-orientation: mixed;
   display: flex;
-  flex-direction: column;
+  flex-direction: column; /* left -> right: header | tabs | scrollable cards */
   align-items: stretch;
   height: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px));
   max-height: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px));
@@ -1676,25 +1704,49 @@ mgl-candidates[variant="bar"] {
   overflow: hidden;
 }
 
-.zuno-notif-header,
-.zuno-notif-header-actions,
-.zuno-notif-tabs,
-.zuno-notif-meta,
-.zuno-pref-row {
+.zuno-notif-header {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row; /* top -> bottom in vertical-lr */
+  align-items: center;
+  gap: 0.45rem;
+  padding-block-end: 0.65rem;
+  border-block-end: 1px solid var(--mn-line);
+}
+
+.zuno-notif-header-actions {
+  margin-inline-start: auto;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.3rem;
+}
+
+.zuno-notif-header .zuno-icon-btn,
+.zuno-notif-meta .zuno-icon-btn {
+  writing-mode: horizontal-tb;
+}
+
+.zuno-notif-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row; /* top -> bottom in vertical-lr */
+  align-items: center;
+  gap: 0.4rem;
+  padding-block-end: 0.55rem;
+  border-block-end: 1px solid var(--mn-line);
 }
 
 .zuno-notif-list,
 .zuno-notif-prefs {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   display: flex;
-  flex-direction: row;
+  flex-direction: column; /* left -> right horizontal card stream in vertical-lr */
   align-items: stretch;
   gap: 0.6rem;
 }
@@ -1703,6 +1755,7 @@ mgl-candidates[variant="bar"] {
   border: 1px solid var(--mn-line);
   border-radius: 0.7rem;
   background: var(--zuno-spine-bg);
+  color: var(--mn-muted);
   padding: 0.5rem 0.35rem;
   cursor: pointer;
 }
@@ -1710,12 +1763,21 @@ mgl-candidates[variant="bar"] {
 .zuno-notif-tab.active {
   background: #dbeafe;
   border-color: rgba(37, 99, 235, 0.35);
+  color: var(--mn-accent-deep);
+  font-weight: 600;
 }
 
-.zuno-notif-card,
-.zuno-pref-row {
+.zuno-notif-meta {
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.zuno-notif-card {
   flex: 0 0 auto;
-  max-width: 14rem;
+  height: 100%;
+  max-width: 13rem;
   padding: 0.7rem 0.6rem;
   border-radius: 0.85rem;
   background: var(--zuno-spine-bg);
@@ -1723,19 +1785,37 @@ mgl-candidates[variant="bar"] {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  align-items: flex-start;
+  gap: 0.4rem;
+  box-sizing: border-box;
 }
 
 .zuno-notif-card.is-unread {
   border-color: rgba(37, 99, 235, 0.4);
+  border-left: 3px solid var(--mn-indigo);
   background: #edf4ff;
+}
+
+.zuno-pref-row {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0.75rem 0.6rem;
+  border-radius: 0.85rem;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line);
+  display: flex;
+  flex-direction: row; /* top -> bottom: label + inbox btn + push btn */
+  align-items: center;
+  gap: 0.55rem;
+  box-sizing: border-box;
 }
 
 .zuno-notif-dot {
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 999px;
-  background: var(--mn-accent);
+  background: var(--mn-indigo);
+  flex-shrink: 0;
 }
 
 .zuno-notif-title {
@@ -1747,4 +1827,13 @@ mgl-candidates[variant="bar"] {
   margin: 0;
   font-size: 14px;
   color: var(--mn-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  .zuno-notif-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
 }

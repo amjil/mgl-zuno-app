@@ -41,11 +41,9 @@ const messaging = useMessaging({
       return res.token;
     }
     if (req.action === 'message.send' && req.conversationId) {
-      const peer = peerByConv[req.conversationId];
       const res = await props.api.mintMessagingAuthz({
         action: 'direct.send',
         conversation_id: req.conversationId,
-        target_user_id: peer?.user_id,
       });
       return res.token;
     }
@@ -177,13 +175,32 @@ onMounted(async () => {
       class="zuno-dm-bubble"
       :class="{ 'is-mine': msg.sender_id === currentUser.user_id }"
     >
-      <div v-if="parseSharedPost(msg)" class="zuno-quote-card" @click="emit('openPostById', parseSharedPost(msg)!.postId)">
+      <p v-if="msg.deleted_at" class="zuno-dm-recalled mn-text">
+        〈 ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ 〉
+      </p>
+      <div
+        v-else-if="parseSharedPost(msg)"
+        class="zuno-quote-card"
+        @click="emit('openPostById', parseSharedPost(msg)!.postId)"
+      >
         <span class="zuno-quote-author mn-text">↗ {{ parseSharedPost(msg)!.author }}</span>
         <p class="zuno-quote-text mn-text">{{ parseSharedPost(msg)!.excerpt }}</p>
       </div>
       <p v-else class="zuno-post-content mn-text">
         {{ String(msg.content?.text || '') }}
       </p>
+
+      <div v-if="msg.delivery_status !== 'sent'" class="zuno-dm-status">
+        <span v-if="msg.delivery_status === 'queued' || msg.delivery_status === 'sending'">…</span>
+        <button
+          v-else-if="msg.delivery_status === 'failed' && msg.client_message_id"
+          type="button"
+          class="zuno-icon-btn bordered"
+          @click="messaging.retryMessage(msg.client_message_id)"
+        >
+          Retry
+        </button>
+      </div>
     </article>
 
     <!-- Right-docked vertical DM composer -->

@@ -42,6 +42,7 @@ export interface PostMedia {
   alt_text?: string;
   url?: string;
   thumbnail_url?: string;
+  unavailable?: boolean;
   metadata?: Record<string, unknown>;
 }
 

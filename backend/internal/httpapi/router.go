@@ -168,7 +168,10 @@ func (s *Server) handleMintMessagingAuthz(w http.ResponseWriter, r *http.Request
 		writeDecodeError(w, err)
 		return
 	}
-	res, err := s.msgAuthz.Mint(r.Context(), uid, req)
+	rawAuth := strings.TrimSpace(r.Header.Get("Authorization"))
+	bearerToken := strings.TrimSpace(strings.TrimPrefix(rawAuth, "Bearer "))
+
+	res, err := s.msgAuthz.Mint(r.Context(), uid, bearerToken, req)
 	if err != nil {
 		switch {
 		case errors.Is(err, messagingauthz.ErrInvalidInput):

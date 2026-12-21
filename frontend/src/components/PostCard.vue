@@ -70,9 +70,13 @@ function isMongolian(text: string): boolean {
 }
 
 function openImage(index: number): void {
-  const urls = props.post.media.map((m) => m.url || m.thumbnail_url || '').filter(Boolean);
-  if (urls.length > 0) {
-    emit('openLightbox', { urls, index: Math.min(index, urls.length - 1) });
+  const valid = props.post.media.filter((m) => !m.unavailable && (m.url || m.thumbnail_url));
+  const target = props.post.media[index];
+  if (!target || target.unavailable) return;
+  const urls = valid.map((m) => m.url || m.thumbnail_url || '').filter(Boolean);
+  const mappedIdx = valid.findIndex((m) => m.id === target.id);
+  if (urls.length > 0 && mappedIdx >= 0) {
+    emit('openLightbox', { urls, index: mappedIdx });
   }
 }
 </script>
@@ -156,15 +160,19 @@ function openImage(index: number): void {
         :data-count="Math.min(4, post.media.length)"
         @click.stop
       >
-        <button
-          v-for="(m, idx) in post.media.slice(0, 4)"
-          :key="m.id"
-          type="button"
-          class="zuno-media-cell"
-          @click="openImage(idx)"
-        >
-          <img :src="m.thumbnail_url || m.url" :alt="m.alt_text || 'image'" loading="lazy" />
-        </button>
+        <template v-for="(m, idx) in post.media.slice(0, 4)" :key="m.id">
+          <div v-if="m.unavailable || (!m.thumbnail_url && !m.url)" class="zuno-media-cell is-unavailable mn-text">
+            〈 ᠵᠢᠷᠤᠭ ᠦᠭᠡᠢ 〉
+          </div>
+          <button
+            v-else
+            type="button"
+            class="zuno-media-cell"
+            @click="openImage(idx)"
+          >
+            <img :src="m.thumbnail_url || m.url" :alt="m.alt_text || 'image'" loading="lazy" />
+          </button>
+        </template>
       </div>
 
       <!-- Nested quoted post card (1-level) -->

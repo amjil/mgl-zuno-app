@@ -257,6 +257,21 @@ function onBlur(): void {
 function onKeydown(e: KeyboardEvent): void {
   if (!isFocused.value) return;
 
+  // Keep cursor navigation keys inside the textarea instead of triggering mgl-common-ui page turns.
+  if (
+    e.key === 'ArrowLeft' ||
+    e.key === 'ArrowRight' ||
+    e.key === 'ArrowUp' ||
+    e.key === 'ArrowDown' ||
+    e.key === 'Home' ||
+    e.key === 'End' ||
+    e.key === 'PageUp' ||
+    e.key === 'PageDown' ||
+    e.key === ' '
+  ) {
+    e.stopPropagation();
+  }
+
   if (!props.asciiOnly && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -353,6 +368,8 @@ defineExpose({ hideKeyboard, focus: () => textareaRef.value?.focus() });
       :disabled="disabled"
       :placeholder="placeholder"
       spellcheck="false"
+      @pointerdown.stop
+      @mousedown.stop
     />
     <button
       v-if="!asciiOnly && (!isMobileProfile || !useBuiltinIme)"

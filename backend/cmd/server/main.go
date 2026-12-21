@@ -57,21 +57,6 @@ func main() {
 		cfg.AuthCacheTTL,
 		cfg.AdminUserIDs,
 	)
-	oauthH := auth.NewOAuthHandler(pool, auth.OAuthConfig{
-		InternalBaseURL: cfg.MglIDBaseURL,
-		PublicBaseURL:   cfg.MglIDPublicURL,
-		ClientID:        cfg.MglIDClientID,
-		ClientSecret:    cfg.MglIDClientSecret,
-		RedirectURI:     cfg.MglIDRedirectURI,
-		FrontendURL:     cfg.FrontendURL,
-		SessionSecret:   cfg.SessionSecret,
-		SecureCookie:    cfg.SecureCookie,
-		AdminUserIDs:    cfg.AdminUserIDs,
-		AdminChecker: func(ctx context.Context, accessToken string) bool {
-			_, isAdmin, err := verifier.VerifyToken(ctx, accessToken)
-			return err == nil && isAdmin
-		},
-	})
 
 	var storageCli storageclient.Client
 	if cfg.StorageInternalURL != "" || cfg.StoragePublicURL != "" {
@@ -132,7 +117,26 @@ func main() {
 		notifier = outboxWorker
 	}
 	eventPub := events.NewPublisher(outboxStore, notifier, cfg.NotificationEndpoint, cfg.NotificationServiceToken, logger)
-	msgAuthz := messagingauthz.NewService(pool, cfg.MessagingAuthzSecret, cfg.MessagingAuthzTTL)
+
+	oauthH := auth.NewOAuthHandler(pool, auth.OAuthConfig{
+		InternalBaseURL: cfg.MglIDBaseURL,
+		PublicBaseURL:   cfg.MglIDPublicURL,
+		ClientID:        cfg.MglIDClientID,
+		ClientSecret:    cfg.MglIDClientSecret,
+		RedirectURI:     cfg.MglIDRedirectURI,
+		FrontendURL:     cfg.FrontendURL,
+		SessionSecret:   cfg.SessionSecret,
+		SecureCookie:    cfg.SecureCookie,
+		AdminUserIDs:    cfg.AdminUserIDs,
+		AdminChecker: func(ctx context.Context, accessToken string) bool {
+			_, isAdmin, err := verifier.VerifyToken(ctx, accessToken)
+			return err == nil && isAdmin
+		},
+		Storage:   storageCli,
+		Publisher: eventPub,
+	})
+
+	msgAuthz := messagingauthz.NewService(pool, cfg.MessagingEndpoint, cfg.MessagingAuthzSecret, cfg.MessagingAuthzTTL)
 
 	userSvc := user.NewService(pool, storageCli)
 	socialSvc := social.NewService(pool, storageCli, verifier, eventPub)

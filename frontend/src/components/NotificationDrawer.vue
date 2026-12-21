@@ -27,6 +27,7 @@ const props = defineProps<{
   loadingMore: boolean;
   hasMore: boolean;
   prefsLoading: boolean;
+  prefsError?: string;
   savingKey: string;
   mandatoryTypes: string[];
   resolvePref: (notifType: string) => { inbox: boolean; push: boolean };
@@ -160,6 +161,7 @@ function isMandatory(notifType: string): boolean {
       </template>
 
       <template v-else>
+        <p v-if="prefsError" class="zuno-sheet-error" role="alert">{{ prefsError }}</p>
         <div v-if="prefsLoading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
         <div v-else class="zuno-notif-prefs">
           <article v-for="row in PREF_TYPES" :key="row.type" class="zuno-pref-row">

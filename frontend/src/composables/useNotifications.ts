@@ -17,7 +17,7 @@ export function useNotifications(options: {
 
   const drawerOpen = ref(false);
   const mode = ref<NotifDrawerMode>('inbox');
-  const appFilter = ref('zuno');
+  const appFilter = ref('');
   const items = ref<NotificationItem[]>([]);
   const nextCursor = ref('');
   const loading = ref(false);
@@ -27,6 +27,7 @@ export function useNotifications(options: {
   const preferences = ref<NotificationPreference[]>([]);
   const mandatoryTypes = ref<string[]>(['security.alert']);
   const prefsLoading = ref(false);
+  const prefsError = ref('');
   const savingKey = ref('');
 
   let stopStream: (() => void) | null = null;
@@ -90,9 +91,27 @@ export function useNotifications(options: {
   }
 
   async function togglePref(notifType: string, field: 'inbox' | 'push'): Promise<void> {
+    if (savingKey.value) return;
+    prefsError.value = '';
     const cur = resolvePref(notifType);
     const nextInbox = field === 'inbox' ? !cur.inbox : cur.inbox;
     const nextPush = field === 'push' ? !cur.push : cur.push;
+    const prevSnapshot = preferences.value.map((p) => ({ ...p }));
+
+    const optimistic: NotificationPreference = {
+      user_id: options.user.value?.user_id ?? '',
+      app_id: 'zuno',
+      notification_type: notifType,
+      inbox_enabled: nextInbox,
+      push_enabled: nextPush,
+      updated_at: new Date().toISOString(),
+    };
+    const existingIdx = preferences.value.findIndex(
+      (p) => p.app_id === 'zuno' && p.notification_type === notifType,
+    );
+    if (existingIdx >= 0) preferences.value.splice(existingIdx, 1, optimistic);
+    else preferences.value.push(optimistic);
+
     savingKey.value = `${notifType}:${field}`;
     try {
       const saved = await api.upsertPreference('zuno', notifType, {
@@ -104,6 +123,9 @@ export function useNotifications(options: {
       );
       if (idx >= 0) preferences.value.splice(idx, 1, saved);
       else preferences.value.push(saved);
+    } catch (err) {
+      preferences.value = prevSnapshot;
+      prefsError.value = err instanceof Error ? err.message : 'Failed to save preference';
     } finally {
       savingKey.value = '';
     }
@@ -211,6 +233,7 @@ export function useNotifications(options: {
     preferences,
     mandatoryTypes,
     prefsLoading,
+    prefsError,
     savingKey,
     openDrawer,
     loadInbox,

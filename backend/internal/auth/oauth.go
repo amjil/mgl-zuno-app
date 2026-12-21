@@ -22,6 +22,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"mgl-zuno-app/internal/events"
+	"mgl-zuno-app/internal/storageclient"
 )
 
 const (
@@ -41,6 +44,8 @@ type OAuthConfig struct {
 	SecureCookie    bool
 	AdminUserIDs    []uuid.UUID
 	AdminChecker    func(ctx context.Context, accessToken string) bool
+	Storage         storageclient.Client
+	Publisher       *events.Publisher
 }
 
 type SessionUser struct {
@@ -49,11 +54,17 @@ type SessionUser struct {
 	DisplayName    string     `json:"display_name"`
 	Bio            string     `json:"bio"`
 	AvatarFileID   *uuid.UUID `json:"avatar_file_id,omitempty"`
+	AvatarURL      string     `json:"avatar_url,omitempty"`
 	CoverFileID    *uuid.UUID `json:"cover_file_id,omitempty"`
+	CoverURL       string     `json:"cover_url,omitempty"`
+	Website        string     `json:"website,omitempty"`
+	Location       string     `json:"location,omitempty"`
+	IsPrivate      bool       `json:"is_private"`
 	Status         string     `json:"status"`
 	FollowerCount  int64      `json:"follower_count"`
 	FollowingCount int64      `json:"following_count"`
 	PostCount      int64      `json:"post_count"`
+	CreatedAt      time.Time  `json:"created_at"`
 	IsAdmin        bool       `json:"is_admin,omitempty"`
 }
 
@@ -217,14 +228,16 @@ func (h *OAuthHandler) HandleSession(w http.ResponseWriter, r *http.Request) {
 	)
 	err = h.db.QueryRow(r.Context(), `
 		SELECT u.user_id, u.username, u.display_name, u.bio, u.avatar_file_id, u.cover_file_id,
-		       u.status, u.follower_count, u.following_count, u.post_count,
+		       u.website, u.location, u.is_private, u.status,
+		       u.follower_count, u.following_count, u.post_count, u.created_at,
 		       s.access_token_enc, s.refresh_token_enc, s.access_expires_at, s.session_expires_at
 		FROM auth_sessions s
 		JOIN users u ON u.user_id = s.user_id
 		WHERE s.session_hash = $1
 	`, sessHash).Scan(
 		&user.UserID, &user.Username, &user.DisplayName, &user.Bio, &user.AvatarFileID, &user.CoverFileID,
-		&user.Status, &user.FollowerCount, &user.FollowingCount, &user.PostCount,
+		&user.Website, &user.Location, &user.IsPrivate, &user.Status,
+		&user.FollowerCount, &user.FollowingCount, &user.PostCount, &user.CreatedAt,
 		&accessEnc, &refreshEnc, &accessExp, &sessionExp,
 	)
 	if errors.Is(err, pgx.ErrNoRows) || time.Now().UTC().After(sessionExp) || user.Status != "active" {
@@ -267,6 +280,15 @@ func (h *OAuthHandler) HandleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if !user.IsAdmin && h.cfg.AdminChecker != nil {
 		user.IsAdmin = h.cfg.AdminChecker(r.Context(), accessToken)
+	}
+
+	if h.cfg.Storage != nil {
+		if user.AvatarFileID != nil {
+			user.AvatarURL = h.cfg.Storage.BuildImageURL(*user.AvatarFileID, "thumbnail", &user.UserID, false)
+		}
+		if user.CoverFileID != nil {
+			user.CoverURL = h.cfg.Storage.BuildImageURL(*user.CoverFileID, "medium", &user.UserID, false)
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -460,37 +482,70 @@ func (h *OAuthHandler) fetchUserInfo(ctx context.Context, accessToken string) (u
 
 // ensureLocalUser creates the Zuno profile on first login without overwriting user-edited bio/display_name.
 func (h *OAuthHandler) ensureLocalUser(ctx context.Context, userID uuid.UUID, username, displayName string) error {
-	var exists bool
-	if err := h.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE user_id = $1)`, userID).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		_, err := h.db.Exec(ctx, `UPDATE users SET status = 'active', updated_at = NOW() WHERE user_id = $1 AND status <> 'active'`, userID)
-		return err
-	}
-
-	base := truncateRunes(username, 32)
-	norm := strings.ToLower(base)
-	tag, err := h.db.Exec(ctx, `
-		INSERT INTO users (user_id, username, normalized_username, display_name, status)
-		VALUES ($1, $2, $3, $4, 'active')
-		ON CONFLICT (normalized_username) DO NOTHING
-	`, userID, base, norm, truncateRunes(displayName, 100))
+	tx, err := h.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() > 0 {
-		return nil
+	defer tx.Rollback(ctx)
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE user_id = $1)`, userID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		if _, err := tx.Exec(ctx, `
+			UPDATE users SET status = 'active', updated_at = NOW()
+			WHERE user_id = $1 AND status <> 'active'
+		`, userID); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 
-	// Fallback suffix if normalized_username is already taken by another account.
-	fallback := truncateRunes(base, 23) + "_" + userID.String()[:8]
-	_, err = h.db.Exec(ctx, `
+	base := truncateRunes(username, 32)
+	display := truncateRunes(displayName, 100)
+	finalUsername := base
+
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO users (user_id, username, normalized_username, display_name, status)
 		VALUES ($1, $2, $3, $4, 'active')
-		ON CONFLICT (user_id) DO NOTHING
-	`, userID, fallback, strings.ToLower(fallback), truncateRunes(displayName, 100))
-	return err
+		ON CONFLICT (normalized_username) DO NOTHING
+	`, userID, base, strings.ToLower(base), display)
+	if err != nil {
+		return err
+	}
+
+	created := tag.RowsAffected() > 0
+	if !created {
+		finalUsername = truncateRunes(base, 23) + "_" + userID.String()[:8]
+		tag2, err := tx.Exec(ctx, `
+			INSERT INTO users (user_id, username, normalized_username, display_name, status)
+			VALUES ($1, $2, $3, $4, 'active')
+			ON CONFLICT (user_id) DO NOTHING
+		`, userID, finalUsername, strings.ToLower(finalUsername), display)
+		if err != nil {
+			return err
+		}
+		created = tag2.RowsAffected() > 0
+	}
+
+	if created && h.cfg.Publisher != nil {
+		if err := h.cfg.Publisher.Enqueue(ctx, tx, events.SubjectUserCreated, map[string]any{
+			"user_id":      userID,
+			"username":     finalUsername,
+			"display_name": display,
+		}); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if created && h.cfg.Publisher != nil {
+		h.cfg.Publisher.Notify()
+	}
+	return nil
 }
 
 func (h *OAuthHandler) saveSession(ctx context.Context, rawSession string, userID uuid.UUID, tok tokenResponse) error {

@@ -25,6 +25,7 @@ import ReportSheet from './components/ReportSheet.vue';
 import BlocksSheet from './components/BlocksSheet.vue';
 import MessagesView from './components/MessagesView.vue';
 import NotificationDrawer from './components/NotificationDrawer.vue';
+import { copyText } from './utils/clipboard';
 
 const auth = useAuth();
 const api = new ZunoApiClient(auth.getOptionalAccessToken);
@@ -108,6 +109,7 @@ const notif = useNotifications({
   onIncoming: (title, body) => showToast(body ? `${title} — ${body}` : title),
 });
 const messagePeerUserId = ref('');
+let viewSeq = 0;
 
 function showError(err: unknown): void {
   showToast(err instanceof Error ? err.message : String(err), 'error');
@@ -138,12 +140,15 @@ async function refreshTrending(): Promise<void> {
 }
 
 async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<void> {
+  let seq: number;
   if (reset) {
+    seq = ++viewSeq;
     activeView.value = kind;
     feedLoading.value = true;
     feedCursor.value = '';
   } else {
     if (!feedHasMore.value || feedLoadingMore.value) return;
+    seq = viewSeq;
     feedLoadingMore.value = true;
   }
 
@@ -152,19 +157,24 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
       kind === 'following'
         ? await api.getFollowingFeed(reset ? '' : feedCursor.value, 20)
         : await api.getExploreFeed(reset ? '' : feedCursor.value, 20);
+    if (seq !== viewSeq) return;
 
     feedItems.value = reset ? res.items : [...feedItems.value, ...res.items];
     feedCursor.value = res.nextCursor;
     feedHasMore.value = res.hasMore;
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    feedLoading.value = false;
-    feedLoadingMore.value = false;
+    if (seq === viewSeq) {
+      feedLoading.value = false;
+      feedLoadingMore.value = false;
+    }
   }
 }
 
 async function openPostDetail(postOrId: PostItem | string, pushUrl = true): Promise<void> {
+  const seq = ++viewSeq;
   const postId = typeof postOrId === 'string' ? postOrId : postOrId.post_id;
   activeView.value = 'post';
   if (pushUrl) pushPath(`/post/${encodeURIComponent(postId)}`);
@@ -179,34 +189,40 @@ async function openPostDetail(postOrId: PostItem | string, pushUrl = true): Prom
       api.getPost(postId),
       api.listReplies(postId, '', 25),
     ]);
+    if (seq !== viewSeq) return;
     detailPost.value = freshPost;
     detailReplies.value = repliesRes.items;
     detailCursor.value = repliesRes.nextCursor;
     detailHasMore.value = repliesRes.hasMore;
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    detailLoading.value = false;
+    if (seq === viewSeq) detailLoading.value = false;
   }
 }
 
 async function loadMoreReplies(): Promise<void> {
   if (!detailPost.value || !detailHasMore.value || detailLoadingMore.value) return;
+  const seq = viewSeq;
   detailLoadingMore.value = true;
   try {
     const res = await api.listReplies(detailPost.value.post_id, detailCursor.value, 25);
+    if (seq !== viewSeq) return;
     detailReplies.value = [...detailReplies.value, ...res.items];
     detailCursor.value = res.nextCursor;
     detailHasMore.value = res.hasMore;
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    detailLoadingMore.value = false;
+    if (seq === viewSeq) detailLoadingMore.value = false;
   }
 }
 
 async function openProfile(identifier: string, pushUrl = true): Promise<void> {
   if (!identifier) return;
+  const seq = ++viewSeq;
   activeView.value = 'profile';
   profileIdentifier.value = identifier;
   profileTab.value = 'posts';
@@ -223,25 +239,30 @@ async function openProfile(identifier: string, pushUrl = true): Promise<void> {
       api.getUser(identifier),
       api.listUserPosts(identifier, '', 20),
     ]);
+    if (seq !== viewSeq) return;
     profileData.value = prof;
     profilePosts.value = postsRes.items;
     profileCursor.value = postsRes.nextCursor;
     profileHasMore.value = postsRes.hasMore;
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    profileLoading.value = false;
+    if (seq === viewSeq) profileLoading.value = false;
   }
 }
 
 async function loadProfileTab(tab: ProfileTab, reset = true): Promise<void> {
   if (!profileIdentifier.value) return;
   profileTab.value = tab;
+  let seq: number;
   if (reset) {
+    seq = ++viewSeq;
     profileLoading.value = true;
     profileCursor.value = '';
   } else {
     if (!profileHasMore.value || profileLoadingMore.value) return;
+    seq = viewSeq;
     profileLoadingMore.value = true;
   }
 
@@ -249,31 +270,38 @@ async function loadProfileTab(tab: ProfileTab, reset = true): Promise<void> {
     const cur = reset ? '' : profileCursor.value;
     if (tab === 'posts') {
       const res = await api.listUserPosts(profileIdentifier.value, cur, 20);
+      if (seq !== viewSeq) return;
       profilePosts.value = reset ? res.items : [...profilePosts.value, ...res.items];
       profileCursor.value = res.nextCursor;
       profileHasMore.value = res.hasMore;
     } else if (tab === 'followers') {
       const res = await api.listFollowers(profileIdentifier.value, cur, 20);
+      if (seq !== viewSeq) return;
       profileUsers.value = reset ? res.items : [...profileUsers.value, ...res.items];
       profileCursor.value = res.nextCursor;
       profileHasMore.value = res.hasMore;
     } else {
       const res = await api.listFollowing(profileIdentifier.value, cur, 20);
+      if (seq !== viewSeq) return;
       profileUsers.value = reset ? res.items : [...profileUsers.value, ...res.items];
       profileCursor.value = res.nextCursor;
       profileHasMore.value = res.hasMore;
     }
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    profileLoading.value = false;
-    profileLoadingMore.value = false;
+    if (seq === viewSeq) {
+      profileLoading.value = false;
+      profileLoadingMore.value = false;
+    }
   }
 }
 
 async function openHashtag(name: string, pushUrl = true): Promise<void> {
   const clean = name.replace(/^#/, '').trim();
   if (!clean) return;
+  const seq = ++viewSeq;
   activeView.value = 'hashtag';
   activeHashtagName.value = clean;
   activeHashtagMeta.value = null;
@@ -288,29 +316,34 @@ async function openHashtag(name: string, pushUrl = true): Promise<void> {
       api.getHashtag(clean).catch(() => null),
       api.listHashtagPosts(clean, '', 20),
     ]);
+    if (seq !== viewSeq) return;
     activeHashtagMeta.value = meta;
     hashtagPosts.value = postsRes.items;
     hashtagCursor.value = postsRes.nextCursor;
     hashtagHasMore.value = postsRes.hasMore;
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    hashtagLoading.value = false;
+    if (seq === viewSeq) hashtagLoading.value = false;
   }
 }
 
 async function loadMoreHashtagPosts(): Promise<void> {
   if (!activeHashtagName.value || !hashtagHasMore.value || hashtagLoadingMore.value) return;
+  const seq = viewSeq;
   hashtagLoadingMore.value = true;
   try {
     const res = await api.listHashtagPosts(activeHashtagName.value, hashtagCursor.value, 20);
+    if (seq !== viewSeq) return;
     hashtagPosts.value = [...hashtagPosts.value, ...res.items];
     hashtagCursor.value = res.nextCursor;
     hashtagHasMore.value = res.hasMore;
   } catch (err) {
+    if (seq !== viewSeq) return;
     showError(err);
   } finally {
-    hashtagLoadingMore.value = false;
+    if (seq === viewSeq) hashtagLoadingMore.value = false;
   }
 }
 
@@ -340,6 +373,7 @@ function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile' | 'm
       auth.login();
       return;
     }
+    messagePeerUserId.value = '';
     activeView.value = 'messages';
     pushPath('/messages');
   }
@@ -356,9 +390,9 @@ async function openMessages(peerUserId = ''): Promise<void> {
 }
 
 async function handleSharePost(post: PostItem): Promise<void> {
-  const url = `https://zuno.amjil.net/post/${post.post_id}`;
+  const url = `${window.location.origin}/post/${post.post_id}`;
   try {
-    await navigator.clipboard.writeText(url);
+    await copyText(url);
     showToast('Link copied');
   } catch {
     showToast(url);
@@ -458,6 +492,14 @@ async function handleSubmitPost(payload: {
     }));
     if (activeView.value === 'following' || (activeView.value === 'explore' && created.visibility === 'public')) {
       feedItems.value = [created, ...feedItems.value.filter((p) => p.post_id !== created.post_id)];
+    }
+    if (
+      activeView.value === 'profile' &&
+      profileData.value?.user_id === created.author_id &&
+      profileTab.value === 'posts'
+    ) {
+      profilePosts.value = [created, ...profilePosts.value.filter((p) => p.post_id !== created.post_id)];
+      profileData.value = { ...profileData.value, post_count: profileData.value.post_count + 1 };
     }
     showToast('Quote published');
     return;
@@ -704,9 +746,17 @@ async function handleSaveProfile(payload: UpdateProfilePayload): Promise<void> {
 }
 
 async function handleLogout(): Promise<void> {
+  notif.drawerOpen.value = false;
+  closeCompose();
+  editProfileOpen.value = false;
+  reportTarget.value = null;
+  blocksOpen.value = false;
+  deleteCandidate.value = null;
+  lightbox.value = null;
+  messagePeerUserId.value = '';
   await auth.logout();
   pushPath('/explore');
-  await loadFeed('explore', true);
+  await Promise.all([loadFeed('explore', true), refreshTrending()]);
 }
 
 async function routeFromLocation(): Promise<void> {
@@ -874,7 +924,7 @@ onBeforeUnmount(() => {
             <span class="mn-text">
               {{
                 activeView === 'following'
-                  ? 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢᠨ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ'
+                  ? 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ\u202Fᠶᠢᠨ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ'
                   : 'ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ'
               }}
             </span>
@@ -1141,6 +1191,7 @@ onBeforeUnmount(() => {
       :loading-more="notif.loadingMore.value"
       :has-more="Boolean(notif.nextCursor.value)"
       :prefs-loading="notif.prefsLoading.value"
+      :prefs-error="notif.prefsError.value"
       :saving-key="notif.savingKey.value"
       :mandatory-types="notif.mandatoryTypes.value"
       :resolve-pref="notif.resolvePref"

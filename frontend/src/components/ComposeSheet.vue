@@ -8,6 +8,8 @@ interface PendingImage {
   id: string;
   file: File;
   previewUrl: string;
+  uploadedFileId?: string;
+  uploadedPrivate?: boolean;
 }
 
 const props = defineProps<{
@@ -85,8 +87,12 @@ async function handleSubmit(): Promise<void> {
     const isPrivate = visibility.value === 'followers';
     const uploaded: Array<{ file_id: string }> = [];
     for (const img of images.value) {
-      const res = await uploadZunoImage(img.file, props.getOptionalToken, isPrivate);
-      uploaded.push({ file_id: res.file_id });
+      if (!img.uploadedFileId || img.uploadedPrivate !== isPrivate) {
+        const res = await uploadZunoImage(img.file, props.getOptionalToken, isPrivate);
+        img.uploadedFileId = res.file_id;
+        img.uploadedPrivate = isPrivate;
+      }
+      uploaded.push({ file_id: img.uploadedFileId });
     }
 
     await props.submitPost({
@@ -199,7 +205,7 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="visibility = visibility === 'public' ? 'followers' : 'public'"
         >
-          {{ visibility === 'public' ? 'ᠨᠡᠢᠲᠡ ᠳᠦ' : 'ᠳᠠᠭᠠᠭᠴᠢ ᠳᠤ' }}
+          {{ visibility === 'public' ? 'ᠨᠡᠢᠲᠡ\u202Fᠳᠦ' : 'ᠳᠠᠭᠠᠭᠴᠢ\u202Fᠳᠤ' }}
         </button>
 
         <button

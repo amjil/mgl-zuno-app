@@ -104,7 +104,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="zuno-vform-col">
-          <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
+          <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ\u202Fᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
           <VerticalTextInput v-model="username" :disabled="busy" :ascii-only="true" placeholder="username" />
         </div>
 

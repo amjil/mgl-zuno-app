@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"mgl-zuno-app/internal/events"
@@ -41,6 +42,7 @@ type MediaItem struct {
 	AltText      string          `json:"alt_text,omitempty"`
 	URL          string          `json:"url,omitempty"`
 	ThumbnailURL string          `json:"thumbnail_url,omitempty"`
+	Unavailable  bool            `json:"unavailable,omitempty"`
 	Metadata     json.RawMessage `json:"metadata,omitempty"`
 }
 
@@ -230,10 +232,7 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	}
 
 	postID := uuid.New()
-	searchText := buildPostSearchText(content, in.Media)
-	if extRef != nil {
-		searchText = strings.TrimSpace(searchText + " " + extRef.Title + " " + extRef.Excerpt)
-	}
+	searchText := buildPostSearchText(content, in.Media, extRef)
 	var extJSON any
 	if extRef != nil {
 		raw, marshalErr := json.Marshal(extRef)
@@ -251,6 +250,14 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9::jsonb)
 	`, postID, authorID, clientPostID, content, searchText, vis, in.ReplyToPostID, in.QuotePostID, extJSON)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if clientPostID != "" && errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			_ = tx.Rollback(ctx)
+			if existingID, found, findErr := s.findExistingClientPost(ctx, authorID, clientPostID); findErr == nil && found {
+				p, getErr := s.Get(ctx, &authorID, existingID)
+				return p, false, getErr
+			}
+		}
 		return nil, false, err
 	}
 
@@ -437,7 +444,7 @@ func (s *Service) Update(ctx context.Context, authorID, postID uuid.UUID, in Upd
 		return nil, fmt.Errorf("%w: content cannot be empty on a text-only post", ErrInvalidInput)
 	}
 
-	searchText := buildPostSearchText(nextContent, mediaInputs)
+	searchText := buildPostSearchText(nextContent, mediaInputs, decodeExternalRef(extRaw))
 	if _, err := tx.Exec(ctx, `
 		UPDATE posts
 		SET content = $2, search_text = $3, visibility = $4, updated_at = NOW()
@@ -1021,6 +1028,10 @@ func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts [
 		needsGrant := posts[i].Visibility == "followers"
 		if items, ok := mediaByPost[posts[i].PostID]; ok {
 			for j := range items {
+				if isUnavailableMediaMeta(items[j].Metadata) {
+					items[j].Unavailable = true
+					continue
+				}
 				if s.storage != nil {
 					itemPrivate := needsGrant || isPrivateMediaMeta(items[j].Metadata)
 					items[j].URL = s.storage.BuildImageURL(items[j].FileID, "medium", viewerID, itemPrivate)
@@ -1102,7 +1113,7 @@ func (s *Service) findExistingClientPost(ctx context.Context, authorID uuid.UUID
 	return id, true, nil
 }
 
-func buildPostSearchText(content string, media []MediaInput) string {
+func buildPostSearchText(content string, media []MediaInput, extRef *ExternalRef) string {
 	var parts []string
 	if content != "" {
 		parts = append(parts, content)
@@ -1112,7 +1123,27 @@ func buildPostSearchText(content string, media []MediaInput) string {
 			parts = append(parts, m.AltText)
 		}
 	}
+	if extRef != nil {
+		if extRef.Title != "" {
+			parts = append(parts, extRef.Title)
+		}
+		if extRef.Excerpt != "" {
+			parts = append(parts, extRef.Excerpt)
+		}
+	}
 	return NormalizeSearchText(strings.Join(parts, " "))
+}
+
+func isUnavailableMediaMeta(meta json.RawMessage) bool {
+	if len(meta) == 0 {
+		return false
+	}
+	var m map[string]any
+	if err := json.Unmarshal(meta, &m); err != nil {
+		return false
+	}
+	v, _ := m["unavailable"].(bool)
+	return v
 }
 
 func isPrivateMediaMeta(meta json.RawMessage) bool {
@@ -1332,7 +1363,9 @@ func (s *Service) hydrateQuotePosts(ctx context.Context, viewerID *uuid.UUID, po
 				m.Metadata = json.RawMessage(meta)
 			}
 			if qp, ok := byID[pid]; ok {
-				if s.storage != nil {
+				if isUnavailableMediaMeta(m.Metadata) {
+					m.Unavailable = true
+				} else if s.storage != nil {
 					needsGrant := qp.Visibility == "followers" || isPrivateMediaMeta(m.Metadata)
 					m.URL = s.storage.BuildImageURL(m.FileID, "medium", viewerID, needsGrant)
 					m.ThumbnailURL = s.storage.BuildImageURL(m.FileID, "thumbnail", viewerID, needsGrant)

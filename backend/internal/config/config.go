@@ -47,6 +47,7 @@ type Config struct {
 	NotificationServiceToken string
 
 	// mgl-messaging DM authorization (HS256 X-App-Authz)
+	MessagingEndpoint    string
 	MessagingAuthzSecret string
 	MessagingAuthzTTL    time.Duration
 }
@@ -87,6 +88,7 @@ func Load() (Config, error) {
 		EventBusTLSCA:            strings.TrimSpace(os.Getenv("MGL_EVENT_BUS_TLS_CA")),
 		NotificationEndpoint:     strings.TrimRight(strings.TrimSpace(os.Getenv("MGL_NOTIFICATION_ENDPOINT")), "/"),
 		NotificationServiceToken: strings.TrimSpace(os.Getenv("MGL_NOTIFICATION_SERVICE_TOKEN")),
+		MessagingEndpoint:        strings.TrimRight(getEnv("MGL_MESSAGING_ENDPOINT", "http://127.0.0.1:4003"), "/"),
 		MessagingAuthzSecret:     strings.TrimSpace(os.Getenv("MGL_MESSAGING_AUTHZ_SECRET")),
 		MessagingAuthzTTL:        getEnvDuration("MGL_MESSAGING_AUTHZ_TTL", 5*time.Minute),
 	}
