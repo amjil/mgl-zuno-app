@@ -15,4 +15,12 @@ installMongolianUI({
   historySwipe: false,
 });
 
+try {
+  if (localStorage.getItem('zuno_theme') === 'dark') {
+    document.documentElement.dataset.theme = 'dark';
+  }
+} catch {
+  // Ignore storage access errors
+}
+
 createApp(App).mount('#app');

@@ -2,6 +2,8 @@ package post
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -328,4 +330,339 @@ func isTimeoutErr(err error, ctx context.Context) bool {
 	}
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "57014"
+}
+
+type PopularCursor struct {
+	Score     int64     `json:"s"`
+	CreatedAt time.Time `json:"t"`
+	PostID    uuid.UUID `json:"id"`
+}
+
+func EncodePopularCursor(score int64, t time.Time, id uuid.UUID) string {
+	raw, _ := json.Marshal(PopularCursor{Score: score, CreatedAt: t.UTC(), PostID: id})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func DecodePopularCursor(encoded string) (*PopularCursor, error) {
+	encoded = strings.TrimSpace(encoded)
+	if encoded == "" {
+		return nil, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, ErrInvalidCursor
+	}
+	var c PopularCursor
+	if err := json.Unmarshal(raw, &c); err != nil || c.CreatedAt.IsZero() || c.PostID == uuid.Nil {
+		return nil, ErrInvalidCursor
+	}
+	c.CreatedAt = c.CreatedAt.UTC()
+	return &c, nil
+}
+
+func parseExploreWindowInterval(window string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(window)) {
+	case "", "30d":
+		return "30 days", nil
+	case "7d":
+		return "7 days", nil
+	case "all":
+		return "", nil
+	default:
+		return "", fmt.Errorf("%w: window must be 7d, 30d, or all", ErrInvalidInput)
+	}
+}
+
+// ExploreFeedSorted serves latest chronological or engagement-ranked popular public posts.
+func (s *Service) ExploreFeedSorted(ctx context.Context, viewerID *uuid.UUID, sortBy, window string, limit int, rawCursor string) (*PageResult, error) {
+	sortBy = strings.ToLower(strings.TrimSpace(sortBy))
+	if sortBy == "" || sortBy == "latest" {
+		return s.ExploreFeed(ctx, viewerID, limit, rawCursor)
+	}
+	if sortBy != "popular" {
+		return nil, fmt.Errorf("%w: sort must be latest or popular", ErrInvalidInput)
+	}
+
+	interval, err := parseExploreWindowInterval(window)
+	if err != nil {
+		return nil, err
+	}
+
+	limit = clampLimit(limit)
+	cur, err := DecodePopularCursor(rawCursor)
+	if err != nil {
+		return nil, err
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	args := []any{viewerUUID}
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at,
+		       (p.like_count + p.repost_count * 2 + p.reply_count * 2)::bigint AS score
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.deleted_at IS NULL
+		  AND p.visibility = 'public'
+		  AND p.reply_to_post_id IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      $1 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR (
+		          NOT EXISTS(
+		              SELECT 1 FROM user_blocks b
+		              WHERE (b.blocker_id = $1 AND b.blocked_id = p.author_id)
+		                 OR (b.blocker_id = p.author_id AND b.blocked_id = $1)
+		          )
+		          AND NOT EXISTS(
+		              SELECT 1 FROM user_mutes m
+		              WHERE m.muter_id = $1 AND m.muted_id = p.author_id
+		          )
+		      )
+		  )
+	`)
+	if interval != "" {
+		sb.WriteString(" AND p.created_at >= NOW() - INTERVAL '")
+		sb.WriteString(interval)
+		sb.WriteString("'")
+	}
+	if cur != nil {
+		sb.WriteString(" AND ((p.like_count + p.repost_count * 2 + p.reply_count * 2), p.created_at, p.post_id) < (")
+		sb.WriteString(arg(cur.Score))
+		sb.WriteString(", ")
+		sb.WriteString(arg(cur.CreatedAt))
+		sb.WriteString(", ")
+		sb.WriteString(arg(cur.PostID))
+		sb.WriteString(")")
+	}
+	sb.WriteString(" ORDER BY (p.like_count + p.repost_count * 2 + p.reply_count * 2) DESC, p.created_at DESC, p.post_id DESC LIMIT ")
+	sb.WriteString(arg(limit + 1))
+
+	rows, err := s.db.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	posts := make([]Post, 0, limit+1)
+	scores := make([]int64, 0, limit+1)
+	for rows.Next() {
+		var (
+			p      Post
+			extRaw []byte
+			score  int64
+		)
+		if err := rows.Scan(
+			&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID, &extRaw,
+			&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt, &score,
+		); err != nil {
+			return nil, err
+		}
+		p.ExternalRef = decodeExternalRef(extRaw)
+		posts = append(posts, p)
+		scores = append(scores, score)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	hasMore := len(posts) > limit
+	var nextCursor string
+	if hasMore {
+		posts = posts[:limit]
+		lastIdx := limit - 1
+		nextCursor = EncodePopularCursor(scores[lastIdx], posts[lastIdx].CreatedAt, posts[lastIdx].PostID)
+	}
+	if err := s.hydratePosts(ctx, viewerID, posts); err != nil {
+		return nil, err
+	}
+	return &PageResult{
+		Items:      posts,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
+}
+
+type SearchPostsFilter struct {
+	Query    string
+	Author   string
+	HasMedia bool
+	After    *time.Time
+	Before   *time.Time
+	Limit    int
+	Cursor   string
+}
+
+// SearchPostsFiltered extends pg_trgm post search with author, has_media, and time-range filters.
+func (s *Service) SearchPostsFiltered(ctx context.Context, viewerID *uuid.UUID, in SearchPostsFilter) (*PageResult, error) {
+	authorNorm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Author), "@"))
+	rawQuery := strings.TrimSpace(in.Query)
+
+	var tokens []string
+	if rawQuery != "" {
+		tokens = ParseSearchTokens(rawQuery)
+		if len(tokens) == 0 {
+			return nil, fmt.Errorf("%w: query is required", ErrInvalidInput)
+		}
+		if authorNorm == "" && !in.HasMedia && !HasTokenWithMinAlnum(tokens, 2) {
+			return nil, fmt.Errorf("%w: query must include at least 2 letters or digits", ErrInvalidInput)
+		}
+	} else if authorNorm == "" && !in.HasMedia {
+		return nil, fmt.Errorf("%w: query or filter is required", ErrInvalidInput)
+	}
+
+	if in.After != nil && in.Before != nil && in.After.After(*in.Before) {
+		return nil, fmt.Errorf("%w: after must be earlier than or equal to before", ErrInvalidInput)
+	}
+
+	limit := clampLimit(in.Limit)
+	cur, err := DecodeCursor(in.Cursor)
+	if err != nil {
+		return nil, err
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	searchCtx, cancel := context.WithTimeout(ctx, searchContextTimeout)
+	defer cancel()
+
+	tx, err := s.db.BeginTx(searchCtx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		if isTimeoutErr(err, searchCtx) {
+			return nil, ErrSearchTimeout
+		}
+		return nil, err
+	}
+	defer tx.Rollback(context.Background())
+
+	if _, err := tx.Exec(searchCtx, `SET LOCAL statement_timeout = '3500ms'`); err != nil {
+		return nil, err
+	}
+
+	args := []any{viewerUUID}
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
+		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.deleted_at IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      p.visibility = 'public'
+		      OR p.author_id = $1
+		      OR (
+		          $1 <> '00000000-0000-0000-0000-000000000000'::uuid
+		          AND p.visibility = 'followers'
+		          AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.following_id = p.author_id)
+		      )
+		  )
+		  AND (
+		      $1 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR (
+		          NOT EXISTS(
+		              SELECT 1 FROM user_blocks b
+		              WHERE (b.blocker_id = $1 AND b.blocked_id = p.author_id)
+		                 OR (b.blocker_id = p.author_id AND b.blocked_id = $1)
+		          )
+		          AND NOT EXISTS(
+		              SELECT 1 FROM user_mutes m
+		              WHERE m.muter_id = $1 AND m.muted_id = p.author_id
+		          )
+		      )
+		  )
+	`)
+
+	if len(tokens) > 0 {
+		sb.WriteString(" AND p.search_text <> ''")
+		for _, tok := range tokens {
+			sb.WriteString(" AND p.search_text LIKE '%' || ")
+			sb.WriteString(arg(EscapeLike(tok)))
+			sb.WriteString(` || '%' ESCAPE '\'`)
+		}
+	}
+	if authorNorm != "" {
+		sb.WriteString(" AND u.normalized_username = ")
+		sb.WriteString(arg(authorNorm))
+	}
+	if in.HasMedia {
+		sb.WriteString(" AND EXISTS(SELECT 1 FROM post_media pm WHERE pm.post_id = p.post_id)")
+	}
+	if in.After != nil {
+		sb.WriteString(" AND p.created_at >= ")
+		sb.WriteString(arg(*in.After))
+	}
+	if in.Before != nil {
+		sb.WriteString(" AND p.created_at <= ")
+		sb.WriteString(arg(*in.Before))
+	}
+	if cur != nil {
+		sb.WriteString(" AND (p.created_at, p.post_id) < (")
+		sb.WriteString(arg(cur.CreatedAt))
+		sb.WriteString(", ")
+		sb.WriteString(arg(cur.PostID))
+		sb.WriteString(")")
+	}
+	sb.WriteString(" ORDER BY p.created_at DESC, p.post_id DESC LIMIT ")
+	sb.WriteString(arg(limit + 1))
+
+	rows, err := tx.Query(searchCtx, sb.String(), args...)
+	if err != nil {
+		if isTimeoutErr(err, searchCtx) {
+			return nil, ErrSearchTimeout
+		}
+		return nil, err
+	}
+
+	posts := make([]Post, 0, limit+1)
+	for rows.Next() {
+		var p Post
+		if scanErr := scanPostBase(rows, &p); scanErr != nil {
+			rows.Close()
+			return nil, scanErr
+		}
+		posts = append(posts, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		if isTimeoutErr(err, searchCtx) {
+			return nil, ErrSearchTimeout
+		}
+		return nil, err
+	}
+	_ = tx.Rollback(context.Background())
+
+	hasMore := len(posts) > limit
+	var nextCursor string
+	if hasMore {
+		posts = posts[:limit]
+		last := posts[len(posts)-1]
+		nextCursor = EncodeCursor(last.CreatedAt, last.PostID)
+	}
+	if err := s.hydratePosts(ctx, viewerID, posts); err != nil {
+		return nil, err
+	}
+	return &PageResult{
+		Items:      posts,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
 }

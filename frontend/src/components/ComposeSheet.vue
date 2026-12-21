@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import type { PostItem, PostVisibility } from '../api/zuno';
+import type { ExternalRef, PostItem, PostVisibility } from '../api/zuno';
 import { uploadZunoImage } from '../api/storage';
 import VerticalTextInput from './VerticalTextInput.vue';
 
@@ -15,6 +15,8 @@ interface PendingImage {
 const props = defineProps<{
   replyTo?: PostItem | null;
   quotePost?: PostItem | null;
+  editPost?: PostItem | null;
+  initialExternalRef?: ExternalRef | null;
   getOptionalToken: () => Promise<string | null>;
   submitPost: (payload: {
     content: string;
@@ -22,6 +24,8 @@ const props = defineProps<{
     media: Array<{ file_id: string }>;
     replyToPostId?: string;
     quotePostId?: string;
+    editPostId?: string;
+    externalRef?: ExternalRef | null;
     idempotencyKey: string;
   }) => Promise<void>;
 }>();
@@ -30,16 +34,6 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const content = ref('');
-const visibility = ref<PostVisibility>('public');
-const images = ref<PendingImage[]>([]);
-const fileInputRef = ref<HTMLInputElement | null>(null);
-const inputRef = ref<InstanceType<typeof VerticalTextInput> | null>(null);
-const busy = ref(false);
-const error = ref('');
-
-let draftIdempotencyKey = makeId();
-
 function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -47,12 +41,49 @@ function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+const content = ref(props.editPost?.content || '');
+const visibility = ref<PostVisibility>(props.editPost?.visibility || 'public');
+const images = ref<PendingImage[]>([]);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const inputRef = ref<InstanceType<typeof VerticalTextInput> | null>(null);
+const busy = ref(false);
+const error = ref('');
+const showNomioForm = ref(Boolean(props.initialExternalRef));
+const nomioUrl = ref(props.initialExternalRef?.source_url || '');
+const nomioTitle = ref(props.initialExternalRef?.title || '');
+const nomioExcerpt = ref(props.initialExternalRef?.excerpt || '');
+const nomioContentId = ref(props.initialExternalRef?.source_content_id || '');
+
+let draftIdempotencyKey = makeId();
+
 const charCount = computed(() => Array.from(content.value.trim()).length);
+
+function buildExternalRef(): ExternalRef | null {
+  const url = nomioUrl.value.trim();
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  let cid = nomioContentId.value.trim();
+  if (!cid) {
+    const seg = url.replace(/[?#].*$/, '').split('/').filter(Boolean).pop() || '';
+    cid = seg || makeId();
+  }
+  return {
+    source_app: 'nomio',
+    source_content_id: cid,
+    source_url: url,
+    title: nomioTitle.value.trim() || undefined,
+    excerpt: nomioExcerpt.value.trim() || undefined,
+  };
+}
+
 const canSubmit = computed(
   () =>
     !busy.value &&
     charCount.value <= 5000 &&
-    (charCount.value > 0 || images.value.length > 0 || Boolean(props.quotePost)),
+    (charCount.value > 0 ||
+      images.value.length > 0 ||
+      Boolean(props.quotePost) ||
+      Boolean(buildExternalRef()) ||
+      (Boolean(props.editPost) && (props.editPost?.media.length ?? 0) > 0)),
 );
 
 function onFilesPicked(e: Event): void {
@@ -84,6 +115,19 @@ async function handleSubmit(): Promise<void> {
   error.value = '';
 
   try {
+    if (props.editPost) {
+      await props.submitPost({
+        content: content.value.trim(),
+        visibility: visibility.value,
+        media: [],
+        editPostId: props.editPost.post_id,
+        idempotencyKey: draftIdempotencyKey,
+      });
+      draftIdempotencyKey = makeId();
+      emit('close');
+      return;
+    }
+
     const isPrivate = visibility.value === 'followers';
     const uploaded: Array<{ file_id: string }> = [];
     for (const img of images.value) {
@@ -101,6 +145,7 @@ async function handleSubmit(): Promise<void> {
       media: uploaded,
       replyToPostId: props.replyTo?.post_id,
       quotePostId: props.quotePost?.post_id,
+      externalRef: buildExternalRef(),
       idempotencyKey: draftIdempotencyKey,
     });
     draftIdempotencyKey = makeId();
@@ -122,7 +167,7 @@ onBeforeUnmount(() => {
     <section class="zuno-sheet-panel" role="dialog" aria-modal="true">
       <header class="zuno-sheet-title-col">
         <h3 class="zuno-sheet-title mn-text">
-          {{ replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠰᠢᠨ᠎ᠡ ᠨᠡᠢᠲᠡᠯᠡᠯ' }}
+          {{ editPost ? 'ᠨᠡᠢᠲᠡᠯᠡᠯ ᠵᠠᠰᠠᠬᠤ' : replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠰᠢᠨ᠎ᠡ ᠨᠡᠢᠲᠡᠯᠡᠯ' }}
         </h3>
         <span class="zuno-char-counter" :class="{ 'is-over': charCount > 5000 }">
           {{ charCount }} / 5000
@@ -167,6 +212,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-if="!editPost && !replyTo && !quotePost && showNomioForm" class="zuno-vform-col">
+          <span class="zuno-vform-label mn-text">Nomio ᠬᠣᠯᠪᠣᠭ᠎ᠠ</span>
+          <VerticalTextInput v-model="nomioUrl" :disabled="busy" :ascii-only="true" placeholder="https://nomio.amjil.net/..." />
+          <VerticalTextInput v-model="nomioTitle" :disabled="busy" placeholder="ᠭᠠᠷᠴᠠᠭ…" />
+          <VerticalTextInput v-model="nomioExcerpt" :disabled="busy" :multiline="true" placeholder="ᠲᠣᠪᠴᠢ…" />
+        </div>
+
         <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>
       </div>
 
@@ -186,16 +238,28 @@ onBeforeUnmount(() => {
           :disabled="!canSubmit"
           @click="handleSubmit"
         >
-          {{ busy ? '…' : replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠨᠡᠢᠲᠡᠯᠡᠬᠦ' }}
+          {{ busy ? '…' : editPost ? 'ᠬᠠᠳᠠᠭᠠᠯᠠᠬᠤ' : replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠨᠡᠢᠲᠡᠯᠡᠬᠦ' }}
         </button>
 
         <button
+          v-if="!editPost"
           type="button"
           class="zuno-sheet-btn mn-text"
           :disabled="busy || images.length >= 4"
           @click="fileInputRef?.click()"
         >
           ᠵᠢᠷᠤᠭ ({{ images.length }}/4)
+        </button>
+
+        <button
+          v-if="!editPost && !replyTo && !quotePost"
+          type="button"
+          class="zuno-sheet-btn"
+          :class="{ 'is-active-opt': showNomioForm }"
+          :disabled="busy"
+          @click="showNomioForm = !showNomioForm"
+        >
+          Nomio
         </button>
 
         <button

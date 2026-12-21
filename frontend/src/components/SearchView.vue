@@ -4,6 +4,7 @@ import type {
   HashtagItem,
   PaginatedResult,
   PostItem,
+  SearchPostsFilters,
   UserSearchCard,
 } from '../api/zuno';
 import VerticalTextInput from './VerticalTextInput.vue';
@@ -14,7 +15,12 @@ export type SearchTab = 'posts' | 'users' | 'hashtags';
 const props = defineProps<{
   currentUserId?: string;
   trending: HashtagItem[];
-  searchPosts: (q: string, cursor: string, signal: AbortSignal) => Promise<PaginatedResult<PostItem>>;
+  searchPosts: (
+    q: string,
+    cursor: string,
+    signal: AbortSignal,
+    filters?: SearchPostsFilters,
+  ) => Promise<PaginatedResult<PostItem>>;
   searchUsers: (q: string, cursor: string, signal: AbortSignal) => Promise<PaginatedResult<UserSearchCard>>;
   searchHashtags: (q: string, signal: AbortSignal) => Promise<HashtagItem[]>;
 }>();
@@ -31,11 +37,18 @@ const emit = defineEmits<{
   report: [post: PostItem];
   deletePost: [post: PostItem];
   share: [post: PostItem];
+  toggleBookmark: [post: PostItem];
+  edit: [post: PostItem];
+  shareDm: [post: PostItem];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
 
 const tab = ref<SearchTab>('posts');
 const query = ref('');
+const showAdvanced = ref(false);
+const filterAuthor = ref('');
+const filterHasMedia = ref(false);
+const filterRange = ref<'' | '7d' | '30d'>('');
 const loading = ref(false);
 const loadingMore = ref(false);
 const hasSearched = ref(false);
@@ -62,7 +75,8 @@ function cancelPending(): void {
 
 async function runSearch(reset = true): Promise<void> {
   const q = query.value.trim();
-  if (!q) {
+  const hasFilters = Boolean(filterAuthor.value.trim() || filterHasMedia.value || filterRange.value);
+  if (!q && !(tab.value === 'posts' && hasFilters)) {
     cancelPending();
     postHits.value = [];
     userHits.value = [];
@@ -93,7 +107,17 @@ async function runSearch(reset = true): Promise<void> {
   try {
     const cur = reset ? '' : nextCursor.value;
     if (tab.value === 'posts') {
-      const res = await props.searchPosts(q, cur, controller.signal);
+      const afterIso =
+        filterRange.value === '7d'
+          ? new Date(Date.now() - 7 * 86_400_000).toISOString()
+          : filterRange.value === '30d'
+            ? new Date(Date.now() - 30 * 86_400_000).toISOString()
+            : undefined;
+      const res = await props.searchPosts(q, cur, controller.signal, {
+        author: filterAuthor.value.trim() || undefined,
+        hasMedia: filterHasMedia.value || undefined,
+        after: afterIso,
+      });
       if (controller.signal.aborted) return;
       postHits.value = reset ? res.items : [...postHits.value, ...res.items];
       nextCursor.value = res.nextCursor;
@@ -149,10 +173,18 @@ defineExpose({ patchPost, removePost, removeAuthorPosts });
 
 watch(query, () => {
   window.clearTimeout(debounceTimer);
-  if (!query.value.trim()) {
+  if (!query.value.trim() && !(tab.value === 'posts' && (filterAuthor.value.trim() || filterHasMedia.value || filterRange.value))) {
     void runSearch(true);
     return;
   }
+  debounceTimer = window.setTimeout(() => {
+    void runSearch(true);
+  }, 300);
+});
+
+watch([filterAuthor, filterHasMedia, filterRange], () => {
+  if (tab.value !== 'posts') return;
+  window.clearTimeout(debounceTimer);
   debounceTimer = window.setTimeout(() => {
     void runSearch(true);
   }, 300);
@@ -204,11 +236,51 @@ onBeforeUnmount(cancelPending);
       <button
         type="button"
         class="zuno-vbtn primary mn-text"
-        :disabled="loading || !query.trim()"
+        :disabled="loading || (!query.trim() && !(tab === 'posts' && (filterAuthor.trim() || filterHasMedia || filterRange)))"
         @click="runSearch(true)"
       >
         ᠬᠠᠢᠬᠤ
       </button>
+      <button
+        v-if="tab === 'posts'"
+        type="button"
+        class="zuno-vbtn mn-text"
+        :class="{ 'is-active-opt': showAdvanced }"
+        @click="showAdvanced = !showAdvanced"
+      >
+        ᠰᠢᠭᠦᠭᠦᠷ
+      </button>
+      <template v-if="tab === 'posts' && showAdvanced">
+        <VerticalTextInput
+          v-model="filterAuthor"
+          :ascii-only="true"
+          placeholder="@author"
+        />
+        <button
+          type="button"
+          class="zuno-vbtn mn-text"
+          :class="{ 'is-active-opt': filterHasMedia }"
+          @click="filterHasMedia = !filterHasMedia"
+        >
+          ᠵᠢᠷᠤᠭ
+        </button>
+        <button
+          type="button"
+          class="zuno-vbtn mn-text"
+          :class="{ 'is-active-opt': filterRange === '7d' }"
+          @click="filterRange = filterRange === '7d' ? '' : '7d'"
+        >
+          7d
+        </button>
+        <button
+          type="button"
+          class="zuno-vbtn mn-text"
+          :class="{ 'is-active-opt': filterRange === '30d' }"
+          @click="filterRange = filterRange === '30d' ? '' : '30d'"
+        >
+          30d
+        </button>
+      </template>
     </div>
   </section>
 
@@ -256,6 +328,9 @@ onBeforeUnmount(cancelPending);
       @report="emit('report', $event)"
       @delete="emit('deletePost', $event)"
       @share="emit('share', $event)"
+      @toggle-bookmark="emit('toggleBookmark', $event)"
+      @edit="emit('edit', $event)"
+      @share-dm="emit('shareDm', $event)"
       @open-lightbox="emit('openLightbox', $event)"
     />
   </template>

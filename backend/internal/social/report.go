@@ -21,15 +21,19 @@ var (
 )
 
 type Report struct {
-	ReportID    uuid.UUID `json:"report_id"`
-	ReporterID  uuid.UUID `json:"reporter_id"`
-	TargetType  string    `json:"target_type"`
-	TargetID    uuid.UUID `json:"target_id"`
-	Reason      string    `json:"reason"`
-	Description string    `json:"description,omitempty"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ReportID            uuid.UUID `json:"report_id"`
+	ReporterID          uuid.UUID `json:"reporter_id"`
+	TargetType          string    `json:"target_type"`
+	TargetID            uuid.UUID `json:"target_id"`
+	Reason              string    `json:"reason"`
+	Description         string    `json:"description,omitempty"`
+	Status              string    `json:"status"`
+	CreatedAt           time.Time `json:"created_at"`
+	ReporterUsername    string    `json:"reporter_username,omitempty"`
+	ReporterDisplayName string    `json:"reporter_display_name,omitempty"`
+	TargetPreview       string    `json:"target_preview,omitempty"`
+	TargetInactive      bool      `json:"target_inactive,omitempty"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type CreateReportInput struct {
@@ -124,19 +128,39 @@ func (s *Service) ListReports(ctx context.Context, status string, limit int, raw
 	args := []any{status}
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT report_id, reporter_id, target_type, target_id, reason, description, status, created_at, updated_at
-		FROM reports
-		WHERE ($1 = '' OR status = $1)
+		SELECT r.report_id, r.reporter_id,
+		       COALESCE(ru.username, ''), COALESCE(ru.display_name, ''),
+		       r.target_type, r.target_id,
+		       CASE
+		           WHEN r.target_type = 'post' THEN COALESCE(LEFT(tp.content, 120), '')
+		           WHEN r.target_type = 'user' THEN COALESCE('@' || tu.username || ' ' || tu.display_name, '')
+		           WHEN r.target_type = 'media' THEN COALESCE(LEFT(mp.content, 120), '')
+		           ELSE ''
+		       END AS target_preview,
+		       CASE
+		           WHEN r.target_type = 'post' THEN COALESCE(tp.deleted_at IS NOT NULL, TRUE)
+		           WHEN r.target_type = 'user' THEN COALESCE(tu.status <> 'active', TRUE)
+		           WHEN r.target_type = 'media' THEN COALESCE(mp.deleted_at IS NOT NULL, TRUE)
+		           ELSE FALSE
+		       END AS target_inactive,
+		       r.reason, r.description, r.status, r.created_at, r.updated_at
+		FROM reports r
+		LEFT JOIN users ru ON ru.user_id = r.reporter_id
+		LEFT JOIN posts tp ON r.target_type = 'post' AND tp.post_id = r.target_id
+		LEFT JOIN users tu ON r.target_type = 'user' AND tu.user_id = r.target_id
+		LEFT JOIN post_media pm ON r.target_type = 'media' AND pm.id = r.target_id
+		LEFT JOIN posts mp ON r.target_type = 'media' AND mp.post_id = pm.post_id
+		WHERE ($1 = '' OR r.status = $1)
 	`)
 	if cur != nil {
 		args = append(args, cur.CreatedAt, cur.UserID)
-		sb.WriteString(` AND (created_at, report_id) < ($2, $3)`)
+		sb.WriteString(` AND (r.created_at, r.report_id) < ($2, $3)`)
 	}
 	args = append(args, limit+1)
 	if cur != nil {
-		sb.WriteString(` ORDER BY created_at DESC, report_id DESC LIMIT $4`)
+		sb.WriteString(` ORDER BY r.created_at DESC, r.report_id DESC LIMIT $4`)
 	} else {
-		sb.WriteString(` ORDER BY created_at DESC, report_id DESC LIMIT $2`)
+		sb.WriteString(` ORDER BY r.created_at DESC, r.report_id DESC LIMIT $2`)
 	}
 
 	rows, err := s.db.Query(ctx, sb.String(), args...)
@@ -149,7 +173,10 @@ func (s *Service) ListReports(ctx context.Context, status string, limit int, raw
 	for rows.Next() {
 		var r Report
 		if err := rows.Scan(
-			&r.ReportID, &r.ReporterID, &r.TargetType, &r.TargetID,
+			&r.ReportID, &r.ReporterID,
+			&r.ReporterUsername, &r.ReporterDisplayName,
+			&r.TargetType, &r.TargetID,
+			&r.TargetPreview, &r.TargetInactive,
 			&r.Reason, &r.Description, &r.Status, &r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, err

@@ -23,6 +23,9 @@ const emit = defineEmits<{
   report: [post: PostItem];
   delete: [post: PostItem];
   share: [post: PostItem];
+  toggleBookmark: [post: PostItem];
+  edit: [post: PostItem];
+  shareDm: [post: PostItem];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
 
@@ -298,6 +301,44 @@ function openImage(index: number): void {
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-act-btn"
+        :class="{ 'is-bookmarked': post.is_bookmarked }"
+        title="ᠬᠠᠳᠠᠭᠠᠯᠠᠬᠤ (Bookmark)"
+        @click="emit('toggleBookmark', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" :fill="post.is_bookmarked ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+        </svg>
+      </button>
+
+      <button
+        v-if="currentUserId"
+        type="button"
+        class="zuno-act-btn"
+        title="ᠵᠤᠷᠪᠤᠰ&#x202F;ᠲᠤ ᠬᠤᠪᠢᠶᠠᠬᠤ (Send to chat)"
+        @click="emit('shareDm', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13" />
+          <polygon points="22 2 15 22 11 13 2 9 22 2" />
+        </svg>
+      </button>
+
+      <button
+        v-if="isMine"
+        type="button"
+        class="zuno-act-btn"
+        title="ᠵᠠᠰᠠᠬᠤ (Edit)"
+        @click="emit('edit', post)"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
         </svg>
       </button>
 

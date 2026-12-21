@@ -96,6 +96,14 @@ func NewRouter(
 			r.With(writeLimiter.Middleware).Post("/users/{user}/block", s.handleBlockUser)
 			r.With(writeLimiter.Middleware).Delete("/users/{user}/block", s.handleUnblockUser)
 
+			r.With(readLimiter.Middleware).Get("/users/me/mutes", s.handleListMutes)
+			r.With(writeLimiter.Middleware).Post("/users/{user}/mute", s.handleMuteUser)
+			r.With(writeLimiter.Middleware).Delete("/users/{user}/mute", s.handleUnmuteUser)
+
+			r.With(readLimiter.Middleware).Get("/bookmarks", s.handleListBookmarks)
+			r.With(writeLimiter.Middleware).Post("/posts/{post_id}/bookmark", s.handleBookmarkPost)
+			r.With(writeLimiter.Middleware).Delete("/posts/{post_id}/bookmark", s.handleUnbookmarkPost)
+
 			r.With(writeLimiter.Middleware).Post("/posts", s.handleCreatePost)
 			r.With(writeLimiter.Middleware).Patch("/posts/{post_id}", s.handleUpdatePost)
 			r.With(writeLimiter.Middleware).Delete("/posts/{post_id}", s.handleDeletePost)
@@ -122,6 +130,7 @@ func NewRouter(
 			r.Use(s.verifier.OptionalAuth)
 			r.Use(readLimiter.Middleware)
 
+			r.Get("/users/suggested", s.handleSuggestedUsers)
 			r.Get("/users/{user}", s.handleGetUser)
 			r.Get("/users/{user}/posts", s.handleListUserPosts)
 			r.Get("/users/{user}/followers", s.handleListFollowers)
@@ -548,7 +557,8 @@ func (s *Server) handleExploreFeed(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := s.postSvc.ExploreFeed(r.Context(), viewer, limit, cursor)
+	q := r.URL.Query()
+	res, err := s.postSvc.ExploreFeedSorted(r.Context(), viewer, q.Get("sort"), q.Get("window"), limit, cursor)
 	if err != nil {
 		handleDomainError(w, err)
 		return
@@ -677,7 +687,132 @@ func (s *Server) handleSearchPosts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := s.postSvc.SearchPosts(r.Context(), viewer, r.URL.Query().Get("q"), limit, cursor)
+	q := r.URL.Query()
+	filter := post.SearchPostsFilter{
+		Query:    q.Get("q"),
+		Author:   q.Get("author"),
+		HasMedia: strings.EqualFold(q.Get("has_media"), "true") || q.Get("has_media") == "1",
+		Limit:    limit,
+		Cursor:   cursor,
+	}
+	if raw := strings.TrimSpace(q.Get("after")); raw != "" {
+		ts, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_INPUT", "after must be RFC3339")
+			return
+		}
+		filter.After = &ts
+	}
+	if raw := strings.TrimSpace(q.Get("before")); raw != "" {
+		ts, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "INVALID_INPUT", "before must be RFC3339")
+			return
+		}
+		filter.Before = &ts
+	}
+
+	res, err := s.postSvc.SearchPostsFiltered(r.Context(), viewer, filter)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleSuggestedUsers(w http.ResponseWriter, r *http.Request) {
+	viewer := optionalViewerID(r)
+	limit := 8
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 20 {
+			limit = n
+		}
+	}
+	items, err := s.userSvc.SuggestUsers(r.Context(), viewer, limit)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, items)
+}
+
+func (s *Server) handleMuteUser(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	targetID, err := s.userSvc.ResolveUserID(r.Context(), chi.URLParam(r, "user"))
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	if err := s.socialSvc.Mute(r.Context(), uid, targetID); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"muted": true})
+}
+
+func (s *Server) handleUnmuteUser(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	targetID, err := s.userSvc.ResolveUserID(r.Context(), chi.URLParam(r, "user"))
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	if err := s.socialSvc.Unmute(r.Context(), uid, targetID); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"muted": false})
+}
+
+func (s *Server) handleListMutes(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.socialSvc.ListMutes(r.Context(), uid, limit, cursor)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleBookmarkPost(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	postID, err := uuid.Parse(chi.URLParam(r, "post_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid post_id")
+		return
+	}
+	if err := s.postSvc.Bookmark(r.Context(), uid, postID); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"bookmarked": true})
+}
+
+func (s *Server) handleUnbookmarkPost(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	postID, err := uuid.Parse(chi.URLParam(r, "post_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid post_id")
+		return
+	}
+	if err := s.postSvc.Unbookmark(r.Context(), uid, postID); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"bookmarked": false})
+}
+
+func (s *Server) handleListBookmarks(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.postSvc.ListBookmarks(r.Context(), uid, limit, cursor)
 	if err != nil {
 		handleDomainError(w, err)
 		return

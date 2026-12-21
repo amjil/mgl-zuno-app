@@ -1932,3 +1932,181 @@ mgl-candidates[variant="bar"] {
 .zuno-member-ops .zuno-icon-btn {
   writing-mode: horizontal-tb;
 }
+
+/* ==========================================================================
+   Phase 4: Dark Theme, Explore Sort, Bookmarks, Settings, Admin & Mobile UX
+   ========================================================================== */
+
+[data-theme="dark"] {
+  --mn-bg: #0c1424;
+  --mn-surface: #131f35;
+  --mn-line: rgba(148, 163, 184, 0.16);
+  --mn-line-strong: rgba(148, 163, 184, 0.28);
+  --mn-text: #e2e8f0;
+  --mn-muted: #94a3b8;
+  --mn-accent: #60a5fa;
+  --mn-accent-deep: #93c5fd;
+  --mn-indigo: #818cf8;
+  --mn-danger: #f87171;
+  --mn-rose: #fb7185;
+
+  --zuno-rail-bg: #0f192d;
+  --zuno-spine-bg: #16233c;
+  --zuno-canvas-bg: #0c1424;
+  --zuno-shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.36);
+  --zuno-shadow-lg: 0 18px 46px rgba(0, 0, 0, 0.56);
+
+  --mgl-ime-background: #0f192d;
+  --mgl-ime-border: #2a3b5c;
+  --mgl-ime-text: #e2e8f0;
+  --mgl-ime-key-background: #1a2944;
+  --mgl-ime-key-action: #233658;
+  --mgl-ime-key-active: #2e4875;
+  --mgl-ime-candidate-background: #131f35;
+  --mgl-ime-accent: #60a5fa;
+}
+
+[data-theme="dark"] .zuno-hero-card,
+[data-theme="dark"] .zuno-ext-card {
+  background: linear-gradient(160deg, #162642, #1b2247);
+}
+
+[data-theme="dark"] .zuno-tab-btn.active,
+[data-theme="dark"] .zuno-rail-btn.active,
+[data-theme="dark"] .zuno-notif-tab.active,
+[data-theme="dark"] .zuno-tag-chip.is-selected,
+[data-theme="dark"] .zuno-dm-item.active {
+  background: rgba(96, 165, 250, 0.2);
+}
+
+[data-theme="dark"] .zuno-reply-context,
+[data-theme="dark"] .zuno-dm-bubble.is-mine,
+[data-theme="dark"] .zuno-notif-card.is-unread,
+[data-theme="dark"] .zuno-vfield-input:focus {
+  background: #182946;
+}
+
+[data-theme="dark"] .zuno-rail-btn {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.zuno-act-btn.is-bookmarked {
+  color: var(--mn-accent);
+}
+
+.zuno-profile-cover {
+  writing-mode: horizontal-tb;
+  width: 100%;
+  height: 5.5rem;
+  border-radius: 0.7rem;
+  overflow: hidden;
+  border: 1px solid var(--mn-line);
+  flex-shrink: 0;
+}
+
+.zuno-profile-cover img,
+.zuno-cover-edit-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.zuno-cover-edit-btn {
+  writing-mode: horizontal-tb;
+  width: 4.5rem;
+  height: 7.5rem;
+  padding: 0;
+  border: 1px dashed var(--mn-line-strong);
+  border-radius: 0.7rem;
+  background: var(--zuno-spine-bg);
+  color: var(--mn-muted);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.zuno-explore-sort {
+  flex: 0 0 2.6rem;
+  height: 100%;
+  padding: 0.6rem 0.28rem;
+  border-radius: 0.85rem;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  box-sizing: border-box;
+}
+
+.zuno-settings-card,
+.zuno-report-card {
+  flex: 0 0 auto;
+  height: 100%;
+  max-width: 17rem;
+  padding: 0.9rem 0.8rem;
+  border-radius: 1rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line-strong);
+  box-shadow: var(--zuno-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+  box-sizing: border-box;
+}
+
+.zuno-settings-actions,
+.zuno-report-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.zuno-report-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.zuno-report-preview {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zuno-report-desc {
+  margin: 0;
+  font-size: 14px;
+  color: var(--mn-muted);
+}
+
+/* Improved mobile rail scroll & touch ergonomics */
+.zuno-nav-items {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.zuno-nav-items::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .zuno-rail-btn,
+  .zuno-act-btn {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+
+  .zuno-stream {
+    overscroll-behavior-x: contain;
+  }
+
+  .zuno-post-card {
+    max-width: min(23rem, 82vw);
+  }
+}

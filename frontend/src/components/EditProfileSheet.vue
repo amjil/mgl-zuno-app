@@ -19,10 +19,15 @@ const username = ref(props.profile.username || '');
 const bio = ref(props.profile.bio || '');
 const location = ref(props.profile.location || '');
 const website = ref(props.profile.website || '');
+const isPrivate = ref(Boolean(props.profile.is_private));
 
 const avatarFile = ref<File | null>(null);
 const avatarPreview = ref(props.profile.avatar_url || '');
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const coverFile = ref<File | null>(null);
+const coverPreview = ref(props.profile.cover_url || '');
+const clearCover = ref(false);
+const coverInputRef = ref<HTMLInputElement | null>(null);
 const busy = ref(false);
 const error = ref('');
 
@@ -38,6 +43,26 @@ function onPickAvatar(e: Event): void {
   input.value = '';
 }
 
+function onPickCover(e: Event): void {
+  const input = e.target as HTMLInputElement;
+  const f = input.files?.[0];
+  if (!f) return;
+  if (coverFile.value && coverPreview.value.startsWith('blob:')) {
+    URL.revokeObjectURL(coverPreview.value);
+  }
+  coverFile.value = f;
+  coverPreview.value = URL.createObjectURL(f);
+  clearCover.value = false;
+  input.value = '';
+}
+
+function removeCover(): void {
+  if (coverPreview.value.startsWith('blob:')) URL.revokeObjectURL(coverPreview.value);
+  coverFile.value = null;
+  coverPreview.value = '';
+  clearCover.value = true;
+}
+
 async function handleSave(): Promise<void> {
   if (busy.value) return;
   busy.value = true;
@@ -49,13 +74,21 @@ async function handleSave(): Promise<void> {
       avatarFileId = uploaded.file_id;
     }
 
+    let coverFileId: string | undefined;
+    if (coverFile.value) {
+      const uploaded = await uploadZunoImage(coverFile.value, props.getOptionalToken, false);
+      coverFileId = uploaded.file_id;
+    }
+
     await props.saveProfile({
       display_name: displayName.value.trim(),
       username: username.value.trim(),
       bio: bio.value.trim(),
       location: location.value.trim(),
       website: website.value.trim(),
+      is_private: isPrivate.value,
       ...(avatarFileId ? { avatar_file_id: avatarFileId } : {}),
+      ...(coverFileId ? { cover_file_id: coverFileId } : clearCover.value ? { clear_cover: true } : {}),
     });
     emit('close');
   } catch (err) {
@@ -67,6 +100,7 @@ async function handleSave(): Promise<void> {
 
 onBeforeUnmount(() => {
   if (avatarPreview.value.startsWith('blob:')) URL.revokeObjectURL(avatarPreview.value);
+  if (coverPreview.value.startsWith('blob:')) URL.revokeObjectURL(coverPreview.value);
 });
 </script>
 
@@ -98,13 +132,22 @@ onBeforeUnmount(() => {
           <span class="zuno-vform-label mn-text">ᠵᠢᠷᠤᠭ ᠰᠣᠯᠢᠬᠤ</span>
         </div>
 
+        <div class="zuno-vform-col zuno-avatar-edit-col">
+          <input ref="coverInputRef" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="onPickCover" />
+          <button type="button" class="zuno-cover-edit-btn" @click="coverInputRef?.click()">
+            <img v-if="coverPreview" :src="coverPreview" alt="" />
+            <span v-else class="mn-text">ᠪᠦᠷᠬᠦᠪᠴᠢ</span>
+          </button>
+          <button v-if="coverPreview" type="button" class="zuno-icon-btn bordered" @click="removeCover">×</button>
+        </div>
+
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠨᠡᠷ᠎ᠡ</label>
           <VerticalTextInput v-model="displayName" :disabled="busy" placeholder="ᠨᠡᠷ᠎ᠡ…" />
         </div>
 
         <div class="zuno-vform-col">
-          <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ\u202Fᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
+          <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ&#x202F;ᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
           <VerticalTextInput v-model="username" :disabled="busy" :ascii-only="true" placeholder="username" />
         </div>
 
@@ -121,6 +164,18 @@ onBeforeUnmount(() => {
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠸᠧᠪ</label>
           <VerticalTextInput v-model="website" :disabled="busy" :ascii-only="true" placeholder="https://..." />
+        </div>
+
+        <div class="zuno-vform-col">
+          <span class="zuno-vform-label mn-text">ᠨᠢᠭᠤᠴᠠ ᠪᠦᠷᠢᠳᠬᠡᠯ</span>
+          <button
+            type="button"
+            class="zuno-vbtn mn-text"
+            :class="{ primary: isPrivate }"
+            @click="isPrivate = !isPrivate"
+          >
+            {{ isPrivate ? 'ᠨᠢᠭᠤᠴᠠ' : 'ᠨᠡᠢᠲᠡ&#x202F;ᠳᠦ' }}
+          </button>
         </div>
 
         <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>

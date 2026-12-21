@@ -6,7 +6,10 @@ import type { NotificationItem } from './api/notifications';
 import {
   ZunoApiClient,
   type BlockedUser,
+  type ExploreSort,
+  type ExternalRef,
   type HashtagItem,
+  type MutedUser,
   type PostItem,
   type PostVisibility,
   type ReportReason,
@@ -14,6 +17,7 @@ import {
   type UpdateProfilePayload,
   type UserCard,
   type UserProfile,
+  type UserSearchCard,
 } from './api/zuno';
 import NavRail, { type NavTab } from './components/NavRail.vue';
 import PostCard from './components/PostCard.vue';
@@ -23,6 +27,10 @@ import EditProfileSheet from './components/EditProfileSheet.vue';
 import SearchView from './components/SearchView.vue';
 import ReportSheet from './components/ReportSheet.vue';
 import BlocksSheet from './components/BlocksSheet.vue';
+import MutesSheet from './components/MutesSheet.vue';
+import SharePostSheet from './components/SharePostSheet.vue';
+import AdminReportsView from './components/AdminReportsView.vue';
+import SettingsView from './components/SettingsView.vue';
 import MessagesView from './components/MessagesView.vue';
 import NotificationDrawer from './components/NotificationDrawer.vue';
 import { copyText } from './utils/clipboard';
@@ -71,6 +79,9 @@ const hashtagLoadingMore = ref(false);
 const composeOpen = ref(false);
 const composeReplyTarget = ref<PostItem | null>(null);
 const composeQuoteTarget = ref<PostItem | null>(null);
+const composeEditTarget = ref<PostItem | null>(null);
+const composeExternalRef = ref<ExternalRef | null>(null);
+const shareDmPost = ref<PostItem | null>(null);
 const editProfileOpen = ref(false);
 const deleteCandidate = ref<PostItem | null>(null);
 const deleteBusy = ref(false);
@@ -88,6 +99,23 @@ const blocksOpen = ref(false);
 const blockedUsers = ref<BlockedUser[]>([]);
 const blocksLoading = ref(false);
 const unblockingId = ref('');
+
+const theme = ref<'light' | 'dark'>(
+  typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+);
+const exploreSort = ref<ExploreSort>('latest');
+const suggestedUsers = ref<UserSearchCard[]>([]);
+
+const bookmarksItems = ref<PostItem[]>([]);
+const bookmarksCursor = ref('');
+const bookmarksHasMore = ref(false);
+const bookmarksLoading = ref(false);
+const bookmarksLoadingMore = ref(false);
+
+const mutesOpen = ref(false);
+const mutedUsers = ref<MutedUser[]>([]);
+const mutesLoading = ref(false);
+const unmutingId = ref('');
 
 const searchViewRef = ref<{
   patchPost: (postId: string, updater: (p: PostItem) => PostItem) => void;
@@ -122,6 +150,9 @@ const headerTitle = computed(() => {
   if (activeView.value === 'hashtag') return `#${activeHashtagMeta.value?.name || activeHashtagName.value}`;
   if (activeView.value === 'post') return 'ᠨᠡᠢᠲᠡᠯᠡᠯ';
   if (activeView.value === 'messages') return 'ᠵᠤᠷᠪᠤᠰ';
+  if (activeView.value === 'bookmarks') return 'ᠬᠠᠳᠠᠭᠠᠯᠠᠭᠰᠠᠨ';
+  if (activeView.value === 'settings') return 'ᠲᠣᠬᠢᠷᠠᠭᠤᠯᠭ᠎ᠠ';
+  if (activeView.value === 'admin') return 'ᠬᠢᠨᠠᠯᠲᠠ';
   return profileData.value?.display_name || profileData.value?.username || 'ᠨᠢᠭᠤᠷ';
 });
 
@@ -156,7 +187,7 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
     const res =
       kind === 'following'
         ? await api.getFollowingFeed(reset ? '' : feedCursor.value, 20)
-        : await api.getExploreFeed(reset ? '' : feedCursor.value, 20);
+        : await api.getExploreFeed(reset ? '' : feedCursor.value, 20, exploreSort.value, '30d');
     if (seq !== viewSeq) return;
 
     feedItems.value = reset ? res.items : [...feedItems.value, ...res.items];
@@ -347,10 +378,68 @@ async function loadMoreHashtagPosts(): Promise<void> {
   }
 }
 
-function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile' | 'messages'): void {
+function toggleTheme(): void {
+  theme.value = theme.value === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme.value;
+  try {
+    localStorage.setItem('zuno_theme', theme.value);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+async function loadExploreSort(sort: ExploreSort): Promise<void> {
+  exploreSort.value = sort;
+  await loadFeed('explore', true);
+}
+
+async function refreshSuggested(): Promise<void> {
+  try {
+    suggestedUsers.value = await api.getSuggestedUsers(6);
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function loadBookmarks(reset = true): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  let seq: number;
+  if (reset) {
+    seq = ++viewSeq;
+    activeView.value = 'bookmarks';
+    bookmarksLoading.value = true;
+    bookmarksCursor.value = '';
+  } else {
+    if (!bookmarksHasMore.value || bookmarksLoadingMore.value) return;
+    seq = viewSeq;
+    bookmarksLoadingMore.value = true;
+  }
+  try {
+    const res = await api.listBookmarks(reset ? '' : bookmarksCursor.value, 20);
+    if (seq !== viewSeq) return;
+    bookmarksItems.value = reset ? res.items : [...bookmarksItems.value, ...res.items];
+    bookmarksCursor.value = res.nextCursor;
+    bookmarksHasMore.value = res.hasMore;
+  } catch (err) {
+    if (seq !== viewSeq) return;
+    showError(err);
+  } finally {
+    if (seq === viewSeq) {
+      bookmarksLoading.value = false;
+      bookmarksLoadingMore.value = false;
+    }
+  }
+}
+
+function handleNavigate(
+  tab: 'explore' | 'following' | 'search' | 'bookmarks' | 'settings' | 'admin' | 'profile' | 'messages',
+): void {
   if (tab === 'explore') {
     pushPath('/explore');
-    void Promise.all([loadFeed('explore', true), refreshTrending()]);
+    void Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
   } else if (tab === 'following') {
     if (!auth.user.value) {
       auth.login();
@@ -376,6 +465,31 @@ function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile' | 'm
     messagePeerUserId.value = '';
     activeView.value = 'messages';
     pushPath('/messages');
+  } else if (tab === 'bookmarks') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    ++viewSeq;
+    pushPath('/bookmarks');
+    void loadBookmarks(true);
+  } else if (tab === 'settings') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    ++viewSeq;
+    activeView.value = 'settings';
+    pushPath('/settings');
+  } else if (tab === 'admin') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    if (!auth.user.value.is_admin) return;
+    ++viewSeq;
+    activeView.value = 'admin';
+    pushPath('/admin/reports');
   }
 }
 
@@ -426,13 +540,20 @@ async function handleOpenNotification(item: NotificationItem): Promise<void> {
   }
 }
 
-function openCompose(opts?: { replyTo?: PostItem | null; quotePost?: PostItem | null }): void {
+function openCompose(opts?: {
+  replyTo?: PostItem | null;
+  quotePost?: PostItem | null;
+  editPost?: PostItem | null;
+  externalRef?: ExternalRef | null;
+}): void {
   if (!auth.user.value) {
     auth.login();
     return;
   }
   composeReplyTarget.value = opts?.replyTo ?? null;
   composeQuoteTarget.value = opts?.quotePost ?? null;
+  composeEditTarget.value = opts?.editPost ?? null;
+  composeExternalRef.value = opts?.externalRef ?? null;
   composeOpen.value = true;
 }
 
@@ -440,6 +561,8 @@ function closeCompose(): void {
   composeOpen.value = false;
   composeReplyTarget.value = null;
   composeQuoteTarget.value = null;
+  composeEditTarget.value = null;
+  composeExternalRef.value = null;
 }
 
 function syncPostAcrossLists(postId: string, updater: (p: PostItem) => PostItem): void {
@@ -451,6 +574,7 @@ function syncPostAcrossLists(postId: string, updater: (p: PostItem) => PostItem)
     detailPost.value = updater(detailPost.value);
   }
   searchViewRef.value?.patchPost(postId, updater);
+  bookmarksItems.value = bookmarksItems.value.map((p) => (p.post_id === postId ? updater(p) : p));
 }
 
 async function handleSubmitPost(payload: {
@@ -459,8 +583,20 @@ async function handleSubmitPost(payload: {
   media: Array<{ file_id: string }>;
   replyToPostId?: string;
   quotePostId?: string;
+  editPostId?: string;
+  externalRef?: ExternalRef | null;
   idempotencyKey: string;
 }): Promise<void> {
+  if (payload.editPostId) {
+    const updated = await api.updatePost(payload.editPostId, {
+      content: payload.content,
+      visibility: payload.visibility,
+    });
+    syncPostAcrossLists(payload.editPostId, () => updated);
+    showToast('Post updated');
+    return;
+  }
+
   if (payload.replyToPostId) {
     const reply = await api.createReply(payload.replyToPostId, {
       content: payload.content,
@@ -509,6 +645,7 @@ async function handleSubmitPost(payload: {
     content: payload.content,
     visibility: payload.visibility,
     media: payload.media,
+    external_ref: payload.externalRef ?? undefined,
     idempotencyKey: payload.idempotencyKey,
   });
 
@@ -601,6 +738,7 @@ async function confirmDeletePost(): Promise<void> {
     hashtagPosts.value = hashtagPosts.value.filter((p) => p.post_id !== target.post_id);
     detailReplies.value = detailReplies.value.filter((p) => p.post_id !== target.post_id);
     searchViewRef.value?.removePost(target.post_id);
+    bookmarksItems.value = bookmarksItems.value.filter((p) => p.post_id !== target.post_id);
     if (target.reply_to_post_id) {
       syncPostAcrossLists(target.reply_to_post_id, (p) => ({
         ...p,
@@ -734,9 +872,100 @@ async function handleSubmitReport(payload: {
   showToast('Report submitted');
 }
 
+async function handleToggleBookmark(post: PostItem): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  const prev = Boolean(post.is_bookmarked);
+  const next = !prev;
+  syncPostAcrossLists(post.post_id, (p) => ({ ...p, is_bookmarked: next }));
+  try {
+    if (next) await api.bookmarkPost(post.post_id);
+    else {
+      await api.unbookmarkPost(post.post_id);
+      bookmarksItems.value = bookmarksItems.value.filter((p) => p.post_id !== post.post_id);
+    }
+  } catch (err) {
+    syncPostAcrossLists(post.post_id, (p) => ({ ...p, is_bookmarked: prev }));
+    showError(err);
+  }
+}
+
+async function handleToggleMute(): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  const prof = profileData.value;
+  if (!prof || followBusy.value) return;
+  const nextMuted = !prof.is_muted;
+  followBusy.value = true;
+  try {
+    if (nextMuted) {
+      await api.muteUser(prof.user_id);
+      profileData.value = { ...prof, is_muted: true };
+      feedItems.value = feedItems.value.filter((p) => p.author_id !== prof.user_id);
+      hashtagPosts.value = hashtagPosts.value.filter((p) => p.author_id !== prof.user_id);
+      bookmarksItems.value = bookmarksItems.value.filter((p) => p.author_id !== prof.user_id);
+      searchViewRef.value?.removeAuthorPosts(prof.user_id);
+      showToast(`Muted @${prof.username}`);
+    } else {
+      await api.unmuteUser(prof.user_id);
+      profileData.value = { ...prof, is_muted: false };
+      showToast(`Unmuted @${prof.username}`);
+    }
+  } catch (err) {
+    showError(err);
+  } finally {
+    followBusy.value = false;
+  }
+}
+
+async function openMutesSheet(): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  mutesOpen.value = true;
+  mutesLoading.value = true;
+  try {
+    const res = await api.listMutes('', 50);
+    mutedUsers.value = res.items;
+  } catch (err) {
+    showError(err);
+  } finally {
+    mutesLoading.value = false;
+  }
+}
+
+async function handleUnmuteFromSheet(u: MutedUser): Promise<void> {
+  unmutingId.value = u.user_id;
+  try {
+    await api.unmuteUser(u.user_id);
+    mutedUsers.value = mutedUsers.value.filter((m) => m.user_id !== u.user_id);
+    if (profileData.value?.user_id === u.user_id) {
+      profileData.value = { ...profileData.value, is_muted: false };
+    }
+    showToast(`Unmuted @${u.username}`);
+  } catch (err) {
+    showError(err);
+  } finally {
+    unmutingId.value = '';
+  }
+}
+
+function openShareDm(post: PostItem): void {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  shareDmPost.value = post;
+}
+
 async function handleSaveProfile(payload: UpdateProfilePayload): Promise<void> {
   const updated = await api.updateMe(payload);
-  auth.setUser(updated);
+  auth.setUser({ ...updated, is_admin: auth.user.value?.is_admin });
   if (profileData.value?.user_id === updated.user_id) {
     profileData.value = updated;
     profileIdentifier.value = updated.username;
@@ -751,12 +980,14 @@ async function handleLogout(): Promise<void> {
   editProfileOpen.value = false;
   reportTarget.value = null;
   blocksOpen.value = false;
+  mutesOpen.value = false;
+  shareDmPost.value = null;
   deleteCandidate.value = null;
   lightbox.value = null;
   messagePeerUserId.value = '';
   await auth.logout();
   pushPath('/explore');
-  await Promise.all([loadFeed('explore', true), refreshTrending()]);
+  await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
 }
 
 async function routeFromLocation(): Promise<void> {
@@ -781,6 +1012,34 @@ async function routeFromLocation(): Promise<void> {
     await refreshTrending();
     return;
   }
+  if (path === '/bookmarks') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    await loadBookmarks(true);
+    return;
+  }
+  if (path === '/settings') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    activeView.value = 'settings';
+    return;
+  }
+  if (path === '/admin/reports') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    if (!auth.user.value.is_admin) {
+      await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
+      return;
+    }
+    activeView.value = 'admin';
+    return;
+  }
   if (path === '/messages') {
     if (!auth.user.value) {
       auth.login();
@@ -797,7 +1056,7 @@ async function routeFromLocation(): Promise<void> {
     await loadFeed('following', true);
     return;
   }
-  await Promise.all([loadFeed('explore', true), refreshTrending()]);
+  await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
 }
 
 function onGlobalKeydown(e: KeyboardEvent): void {
@@ -816,13 +1075,30 @@ function onGlobalKeydown(e: KeyboardEvent): void {
   else if (editProfileOpen.value) editProfileOpen.value = false;
   else if (reportTarget.value) reportTarget.value = null;
   else if (blocksOpen.value) blocksOpen.value = false;
+  else if (mutesOpen.value) mutesOpen.value = false;
+  else if (shareDmPost.value) shareDmPost.value = null;
 }
 
 onMounted(async () => {
   window.addEventListener('popstate', routeFromLocation);
   window.addEventListener('keydown', onGlobalKeydown);
   await auth.init();
+  const params = new URLSearchParams(window.location.search);
+  const shareApp = params.get('share_app');
+  const shareUrl = params.get('share_url');
   await routeFromLocation();
+  if (shareApp === 'nomio' && shareUrl) {
+    openCompose({
+      externalRef: {
+        source_app: 'nomio',
+        source_content_id: params.get('share_id') || '',
+        source_url: shareUrl,
+        title: params.get('share_title') || undefined,
+        excerpt: params.get('share_excerpt') || undefined,
+      },
+    });
+    window.history.replaceState({}, '', window.location.pathname);
+  }
 });
 
 onBeforeUnmount(() => {
@@ -899,6 +1175,25 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
+          <section v-if="activeView === 'explore'" class="zuno-explore-sort">
+            <button
+              type="button"
+              class="zuno-tab-btn mn-text"
+              :class="{ active: exploreSort === 'latest' }"
+              @click="loadExploreSort('latest')"
+            >
+              ᠰᠢᠨ᠎ᠡ
+            </button>
+            <button
+              type="button"
+              class="zuno-tab-btn mn-text"
+              :class="{ active: exploreSort === 'popular' }"
+              @click="loadExploreSort('popular')"
+            >
+              ᠬᠠᠯᠠᠭᠤᠨ
+            </button>
+          </section>
+
           <section
             v-if="activeView === 'explore' && trendingTags.length > 0"
             class="zuno-trending-card"
@@ -914,6 +1209,27 @@ onBeforeUnmount(() => {
               >
                 <span :class="/[\u1800-\u18AF]/.test(tag.name) ? 'mn-text' : 'is-sideways'">#{{ tag.name }}</span>
                 <span class="zuno-tag-count">{{ tag.post_count }}</span>
+              </button>
+            </div>
+          </section>
+
+          <section
+            v-if="activeView === 'explore' && suggestedUsers.length > 0"
+            class="zuno-trending-card"
+          >
+            <h3 class="zuno-trending-title mn-text">ᠰᠠᠨᠠᠭᠳᠠᠬᠤ</h3>
+            <div class="zuno-trending-list">
+              <button
+                v-for="u in suggestedUsers"
+                :key="u.user_id"
+                type="button"
+                class="zuno-tag-chip"
+                @click="openProfile(u.username)"
+              >
+                <span :class="/[\u1800-\u18AF]/.test(u.display_name || u.username) ? 'mn-text' : 'is-sideways'">
+                  {{ u.display_name || u.username }}
+                </span>
+                <span class="zuno-tag-count">{{ u.follower_count }}</span>
               </button>
             </div>
           </section>
@@ -954,6 +1270,9 @@ onBeforeUnmount(() => {
             @report="openReport('post', $event.post_id, '@' + $event.author.username)"
             @delete="deleteCandidate = $event"
             @share="handleSharePost"
+            @toggle-bookmark="handleToggleBookmark"
+            @edit="openCompose({ editPost: $event })"
+            @share-dm="openShareDm"
             @open-lightbox="lightbox = $event"
           />
 
@@ -974,7 +1293,7 @@ onBeforeUnmount(() => {
           ref="searchViewRef"
           :current-user-id="auth.user.value?.user_id"
           :trending="trendingTags"
-          :search-posts="(q, c, s) => api.searchPosts(q, c, 20, s)"
+          :search-posts="(q, c, s, f) => api.searchPosts(q, c, 20, s, f)"
           :search-users="(q, c, s) => api.searchUsers(q, c, 20, s)"
           :search-hashtags="(q, s) => api.searchHashtags(q, 20, s)"
           @open-post="openPostDetail($event)"
@@ -988,6 +1307,9 @@ onBeforeUnmount(() => {
           @report="openReport('post', $event.post_id, '@' + $event.author.username)"
           @delete-post="deleteCandidate = $event"
           @share="handleSharePost"
+          @toggle-bookmark="handleToggleBookmark"
+          @edit="openCompose({ editPost: $event })"
+          @share-dm="openShareDm"
           @open-lightbox="lightbox = $event"
         />
 
@@ -1019,6 +1341,9 @@ onBeforeUnmount(() => {
             @report="openReport('post', $event.post_id, '@' + $event.author.username)"
             @delete="deleteCandidate = $event"
             @share="handleSharePost"
+            @toggle-bookmark="handleToggleBookmark"
+            @edit="openCompose({ editPost: $event })"
+            @share-dm="openShareDm"
             @open-lightbox="lightbox = $event"
           />
 
@@ -1054,6 +1379,9 @@ onBeforeUnmount(() => {
               @report="openReport('post', $event.post_id, '@' + $event.author.username)"
               @delete="deleteCandidate = $event"
               @share="handleSharePost"
+              @toggle-bookmark="handleToggleBookmark"
+              @edit="openCompose({ editPost: $event })"
+              @share-dm="openShareDm"
               @open-lightbox="lightbox = $event"
             />
 
@@ -1090,6 +1418,9 @@ onBeforeUnmount(() => {
               @report="openReport('post', $event.post_id, '@' + $event.author.username)"
               @delete="deleteCandidate = $event"
               @share="handleSharePost"
+              @toggle-bookmark="handleToggleBookmark"
+              @edit="openCompose({ editPost: $event })"
+              @share-dm="openShareDm"
               @open-lightbox="lightbox = $event"
             />
 
@@ -1120,6 +1451,7 @@ onBeforeUnmount(() => {
           @select-tab="loadProfileTab($event, true)"
           @toggle-follow="handleToggleFollow"
           @toggle-block="handleToggleBlock"
+          @toggle-mute="handleToggleMute"
           @open-blocks="openBlocksSheet"
           @report-user="profileData && openReport('user', profileData.user_id, '@' + profileData.username)"
           @edit-profile="editProfileOpen = true"
@@ -1135,8 +1467,68 @@ onBeforeUnmount(() => {
           @reply="openCompose({ replyTo: $event })"
           @report-post="openReport('post', $event.post_id, '@' + $event.author.username)"
           @delete-post="deleteCandidate = $event"
+          @toggle-bookmark="handleToggleBookmark"
+          @edit-post="openCompose({ editPost: $event })"
+          @share-dm="openShareDm"
           @load-more="loadProfileTab(profileTab, false)"
           @open-lightbox="lightbox = $event"
+        />
+
+        <!-- Bookmarks -->
+        <template v-else-if="activeView === 'bookmarks'">
+          <div v-if="bookmarksLoading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
+          <div v-else-if="bookmarksItems.length === 0" class="zuno-empty-card mn-text">ᠬᠠᠳᠠᠭᠠᠯᠠᠭᠰᠠᠨ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ</div>
+          <PostCard
+            v-for="item in bookmarksItems"
+            :key="item.post_id"
+            :post="item"
+            :current-user-id="auth.user.value?.user_id"
+            @open-post="openPostDetail($event)"
+            @open-post-by-id="openPostDetail($event)"
+            @open-profile="openProfile($event)"
+            @open-hashtag="openHashtag($event)"
+            @toggle-like="handleToggleLike"
+            @toggle-repost="handleToggleRepost"
+            @quote="openCompose({ quotePost: $event })"
+            @reply="openCompose({ replyTo: $event })"
+            @report="openReport('post', $event.post_id, '@' + $event.author.username)"
+            @delete="deleteCandidate = $event"
+            @share="handleSharePost"
+            @toggle-bookmark="handleToggleBookmark"
+            @edit="openCompose({ editPost: $event })"
+            @share-dm="openShareDm"
+            @open-lightbox="lightbox = $event"
+          />
+          <button
+            v-if="bookmarksHasMore"
+            type="button"
+            class="zuno-vbtn zuno-load-more mn-text"
+            :disabled="bookmarksLoadingMore"
+            @click="loadBookmarks(false)"
+          >
+            {{ bookmarksLoadingMore ? '…' : 'ᠨᠡᠮᠡᠵᠦ ᠦᠵᠡᠬᠦ' }}
+          </button>
+        </template>
+
+        <SettingsView
+          v-else-if="activeView === 'settings' && auth.user.value"
+          :user="auth.user.value"
+          :theme="theme"
+          @toggle-theme="toggleTheme"
+          @edit-profile="editProfileOpen = true"
+          @open-blocks="openBlocksSheet"
+          @open-mutes="openMutesSheet"
+          @open-bookmarks="handleNavigate('bookmarks')"
+          @open-admin="handleNavigate('admin')"
+          @logout="handleLogout"
+        />
+
+        <AdminReportsView
+          v-else-if="activeView === 'admin' && auth.user.value?.is_admin"
+          :api="api"
+          @open-post-by-id="openPostDetail($event)"
+          @open-profile="openProfile($event)"
+          @toast="(text, kind) => showToast(text, kind || 'info')"
         />
 
         <MessagesView
@@ -1159,6 +1551,8 @@ onBeforeUnmount(() => {
       v-if="composeOpen"
       :reply-to="composeReplyTarget"
       :quote-post="composeQuoteTarget"
+      :edit-post="composeEditTarget"
+      :initial-external-ref="composeExternalRef"
       :get-optional-token="auth.getOptionalAccessToken"
       :submit-post="handleSubmitPost"
       @close="closeCompose"
@@ -1212,6 +1606,25 @@ onBeforeUnmount(() => {
       :busy-id="unblockingId"
       @unblock="handleUnblockFromSheet"
       @close="blocksOpen = false"
+    />
+
+    <MutesSheet
+      v-if="mutesOpen"
+      :items="mutedUsers"
+      :loading="mutesLoading"
+      :busy-id="unmutingId"
+      @unmute="handleUnmuteFromSheet"
+      @close="mutesOpen = false"
+    />
+
+    <SharePostSheet
+      v-if="shareDmPost && auth.user.value"
+      :post="shareDmPost"
+      :api="api"
+      :current-user-id="auth.user.value.user_id"
+      :get-optional-token="auth.getOptionalAccessToken"
+      @sent="(label) => showToast(`Sent to ${label}`)"
+      @close="shareDmPost = null"
     />
 
     <!-- Vertical delete confirm dialog -->

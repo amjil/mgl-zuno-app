@@ -38,6 +38,9 @@ var reservedUsernames = map[string]bool{
 	"messages":      true,
 	"search":        true,
 	"settings":      true,
+	"bookmarks":     true,
+	"reports":       true,
+	"suggested":     true,
 	"login":         true,
 	"logout":        true,
 	"zuno":          true,
@@ -66,6 +69,7 @@ type Profile struct {
 	IsFollowing  bool `json:"is_following,omitempty"`
 	IsFollowedBy bool `json:"is_followed_by,omitempty"`
 	IsBlocked    bool `json:"is_blocked,omitempty"`
+	IsMuted      bool `json:"is_muted,omitempty"`
 }
 
 type UpdateProfileInput struct {
@@ -157,8 +161,9 @@ func (s *Service) GetByID(ctx context.Context, viewerID *uuid.UUID, targetID uui
 			SELECT
 				EXISTS(SELECT 1 FROM follows WHERE follower_id = $1 AND following_id = $2),
 				EXISTS(SELECT 1 FROM follows WHERE follower_id = $2 AND following_id = $1),
-				EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2)
-		`, *viewerID, targetID).Scan(&p.IsFollowing, &p.IsFollowedBy, &p.IsBlocked)
+				EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2),
+				EXISTS(SELECT 1 FROM user_mutes WHERE muter_id = $1 AND muted_id = $2)
+		`, *viewerID, targetID).Scan(&p.IsFollowing, &p.IsFollowedBy, &p.IsBlocked, &p.IsMuted)
 	}
 	return &p, nil
 }
@@ -471,4 +476,68 @@ func (s *Service) Search(ctx context.Context, viewerID *uuid.UUID, rawQuery stri
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 	}, nil
+}
+
+// SuggestUsers returns active accounts ordered by follower & post activity,
+// excluding the viewer, already-followed accounts, blocked pairs, and muted accounts.
+func (s *Service) SuggestUsers(ctx context.Context, viewerID *uuid.UUID, limit int) ([]SearchCard, error) {
+	if limit <= 0 {
+		limit = 8
+	}
+	if limit > 20 {
+		limit = 20
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	rows, err := s.db.Query(ctx, `
+		SELECT u.user_id, u.username, u.display_name, u.bio, u.avatar_file_id,
+		       u.follower_count, u.following_count, u.created_at, FALSE AS is_following
+		FROM users u
+		WHERE u.status = 'active'
+		  AND (
+		      $1::uuid = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR (
+		          u.user_id <> $1
+		          AND NOT EXISTS(
+		              SELECT 1 FROM follows f
+		              WHERE f.follower_id = $1 AND f.following_id = u.user_id
+		          )
+		          AND NOT EXISTS(
+		              SELECT 1 FROM user_blocks b
+		              WHERE (b.blocker_id = $1 AND b.blocked_id = u.user_id)
+		                 OR (b.blocker_id = u.user_id AND b.blocked_id = $1)
+		          )
+		          AND NOT EXISTS(
+		              SELECT 1 FROM user_mutes m
+		              WHERE m.muter_id = $1 AND m.muted_id = u.user_id
+		          )
+		      )
+		  )
+		ORDER BY u.follower_count DESC, u.post_count DESC, u.created_at DESC
+		LIMIT $2
+	`, viewerUUID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]SearchCard, 0, limit)
+	for rows.Next() {
+		var u SearchCard
+		if err := rows.Scan(
+			&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarFileID,
+			&u.FollowerCount, &u.FollowingCount, &u.CreatedAt, &u.IsFollowing,
+		); err != nil {
+			return nil, err
+		}
+		if s.storage != nil && u.AvatarFileID != nil {
+			u.AvatarURL = s.storage.BuildImageURL(*u.AvatarFileID, "thumbnail", viewerID, false)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }

@@ -81,6 +81,7 @@ type Post struct {
 	RepostCount      int64         `json:"repost_count"`
 	IsLiked          bool          `json:"is_liked"`
 	IsReposted       bool          `json:"is_reposted"`
+	IsBookmarked     bool          `json:"is_bookmarked"`
 	CreatedAt        time.Time     `json:"created_at"`
 	UpdatedAt        time.Time     `json:"updated_at"`
 }
@@ -979,6 +980,7 @@ func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts [
 	// 3. Viewer like/repost state
 	likedSet := make(map[uuid.UUID]bool)
 	repostedSet := make(map[uuid.UUID]bool)
+	bookmarkedSet := make(map[uuid.UUID]bool)
 	if viewerID != nil && *viewerID != uuid.Nil {
 		lRows, err := s.db.Query(ctx, `
 			SELECT post_id FROM post_likes
@@ -1019,6 +1021,26 @@ func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts [
 		if err := rRows.Err(); err != nil {
 			return err
 		}
+
+		bRows, err := s.db.Query(ctx, `
+			SELECT post_id FROM post_bookmarks
+			WHERE user_id = $1 AND post_id = ANY($2)
+		`, *viewerID, postIDs)
+		if err != nil {
+			return err
+		}
+		for bRows.Next() {
+			var pid uuid.UUID
+			if err := bRows.Scan(&pid); err != nil {
+				bRows.Close()
+				return err
+			}
+			bookmarkedSet[pid] = true
+		}
+		bRows.Close()
+		if err := bRows.Err(); err != nil {
+			return err
+		}
 	}
 
 	for i := range posts {
@@ -1042,6 +1064,7 @@ func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts [
 		}
 		posts[i].IsLiked = likedSet[posts[i].PostID]
 		posts[i].IsReposted = repostedSet[posts[i].PostID]
+		posts[i].IsBookmarked = bookmarkedSet[posts[i].PostID]
 	}
 	if err := s.hydrateQuotePosts(ctx, viewerID, posts); err != nil {
 		return err
@@ -1758,9 +1781,9 @@ func (s *Service) enqueueCreateEventsTx(
 	}
 	if len(recipients) > 0 {
 		if err := s.pub.Enqueue(ctx, tx, events.SubjectSocialMentioned, map[string]any{
-			"post_id":             postID,
-			"author_id":           authorID,
-			"mentioned_user_ids":  recipients,
+			"post_id":            postID,
+			"author_id":          authorID,
+			"mentioned_user_ids": recipients,
 		}); err != nil {
 			return nil, err
 		}

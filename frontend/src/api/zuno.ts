@@ -18,6 +18,7 @@ export interface UserProfile {
   is_following?: boolean;
   is_followed_by?: boolean;
   is_blocked?: boolean;
+  is_muted?: boolean;
   is_admin?: boolean;
 }
 
@@ -71,6 +72,7 @@ export interface PostItem {
   repost_count: number;
   is_liked: boolean;
   is_reposted: boolean;
+  is_bookmarked: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -114,6 +116,39 @@ export interface BlockedUser {
   avatar_url?: string;
   blocked_at: string;
 }
+
+export interface ExternalRef {
+  source_app: string;
+  source_content_id: string;
+  source_url: string;
+  title?: string;
+  excerpt?: string;
+}
+
+export interface MutedUser {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string;
+  muted_at: string;
+}
+
+export interface AdminReportItem extends ReportItem {
+  reporter_username?: string;
+  reporter_display_name?: string;
+  target_preview?: string;
+  target_inactive?: boolean;
+}
+
+export interface SearchPostsFilters {
+  author?: string;
+  hasMedia?: boolean;
+  after?: string;
+  before?: string;
+}
+
+export type ExploreSort = 'latest' | 'popular';
+export type ExploreWindow = '7d' | '30d' | 'all';
 
 export type ReportTargetType = 'post' | 'user' | 'media';
 export type ReportReason = 'spam' | 'harassment' | 'misinformation' | 'illegal' | 'other';
@@ -168,6 +203,7 @@ export interface CreatePostPayload {
   content: string;
   visibility: PostVisibility;
   media?: Array<{ file_id: string; alt_text?: string }>;
+  external_ref?: ExternalRef;
   idempotencyKey?: string;
 }
 
@@ -181,6 +217,7 @@ export interface UpdateProfilePayload {
   clear_avatar?: boolean;
   cover_file_id?: string;
   clear_cover?: boolean;
+  is_private?: boolean;
 }
 
 interface Envelope<T> {
@@ -365,11 +402,19 @@ export class ZunoApiClient {
     };
   }
 
-  async getExploreFeed(cursor = '', limit = 20): Promise<PaginatedResult<PostItem>> {
-    const env = await this.requestEnvelope<PostItem[]>(
-      'GET',
-      `/api/v1/feeds/explore${this.buildPageQuery(limit, cursor)}`,
-    );
+  async getExploreFeed(
+    cursor = '',
+    limit = 20,
+    sort: ExploreSort = 'latest',
+    window: ExploreWindow = '30d',
+  ): Promise<PaginatedResult<PostItem>> {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (cursor) q.set('cursor', cursor);
+    if (sort === 'popular') {
+      q.set('sort', 'popular');
+      q.set('window', window);
+    }
+    const env = await this.requestEnvelope<PostItem[]>('GET', `/api/v1/feeds/explore?${q.toString()}`);
     return {
       items: env.data ?? [],
       nextCursor: env.pagination?.next_cursor ?? '',
@@ -391,10 +436,23 @@ export class ZunoApiClient {
         content: payload.content,
         visibility: payload.visibility,
         media: payload.media ?? [],
+        ...(payload.external_ref ? { external_ref: payload.external_ref } : {}),
       },
       requireAuth: true,
       idempotencyKey: payload.idempotencyKey,
     });
+    return env.data;
+  }
+
+  async updatePost(
+    postId: string,
+    payload: { content?: string; visibility?: PostVisibility },
+  ): Promise<PostItem> {
+    const env = await this.requestEnvelope<PostItem>(
+      'PATCH',
+      `/api/v1/posts/${encodeURIComponent(postId)}`,
+      { body: payload, requireAuth: true },
+    );
     return env.data;
   }
 
@@ -525,9 +583,15 @@ export class ZunoApiClient {
     cursor = '',
     limit = 20,
     signal?: AbortSignal,
+    filters?: SearchPostsFilters,
   ): Promise<PaginatedResult<PostItem>> {
-    const qs = new URLSearchParams({ q, limit: String(limit) });
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (q) qs.set('q', q);
     if (cursor) qs.set('cursor', cursor);
+    if (filters?.author) qs.set('author', filters.author);
+    if (filters?.hasMedia) qs.set('has_media', 'true');
+    if (filters?.after) qs.set('after', filters.after);
+    if (filters?.before) qs.set('before', filters.before);
     const env = await this.requestEnvelope<PostItem[]>(
       'GET',
       `/api/v1/search/posts?${qs.toString()}`,
@@ -651,5 +715,101 @@ export class ZunoApiClient {
     await this.requestEnvelope('DELETE', `/api/v1/groups/${encodeURIComponent(conversationId)}`, {
       requireAuth: true,
     });
+  }
+
+  // ---- Bookmarks ----
+
+  async bookmarkPost(postId: string): Promise<void> {
+    await this.requestEnvelope('POST', `/api/v1/posts/${encodeURIComponent(postId)}/bookmark`, {
+      requireAuth: true,
+    });
+  }
+
+  async unbookmarkPost(postId: string): Promise<void> {
+    await this.requestEnvelope('DELETE', `/api/v1/posts/${encodeURIComponent(postId)}/bookmark`, {
+      requireAuth: true,
+    });
+  }
+
+  async listBookmarks(cursor = '', limit = 20): Promise<PaginatedResult<PostItem>> {
+    const env = await this.requestEnvelope<PostItem[]>(
+      'GET',
+      `/api/v1/bookmarks${this.buildPageQuery(limit, cursor)}`,
+      { requireAuth: true },
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  // ---- Mutes & Suggested Users ----
+
+  async muteUser(identifier: string): Promise<void> {
+    await this.requestEnvelope('POST', `/api/v1/users/${encodeURIComponent(identifier)}/mute`, {
+      requireAuth: true,
+    });
+  }
+
+  async unmuteUser(identifier: string): Promise<void> {
+    await this.requestEnvelope('DELETE', `/api/v1/users/${encodeURIComponent(identifier)}/mute`, {
+      requireAuth: true,
+    });
+  }
+
+  async listMutes(cursor = '', limit = 20): Promise<PaginatedResult<MutedUser>> {
+    const env = await this.requestEnvelope<MutedUser[]>(
+      'GET',
+      `/api/v1/users/me/mutes${this.buildPageQuery(limit, cursor)}`,
+      { requireAuth: true },
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  async getSuggestedUsers(limit = 6): Promise<UserSearchCard[]> {
+    const env = await this.requestEnvelope<UserSearchCard[]>(
+      'GET',
+      `/api/v1/users/suggested?limit=${limit}`,
+    );
+    return env.data ?? [];
+  }
+
+  // ---- Admin Moderation ----
+
+  async adminListReports(
+    status = '',
+    cursor = '',
+    limit = 20,
+  ): Promise<PaginatedResult<AdminReportItem>> {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (status) q.set('status', status);
+    if (cursor) q.set('cursor', cursor);
+    const env = await this.requestEnvelope<AdminReportItem[]>(
+      'GET',
+      `/api/v1/admin/reports?${q.toString()}`,
+      { requireAuth: true },
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  async adminResolveReport(
+    reportId: string,
+    payload: { status: 'reviewed' | 'resolved' | 'dismissed'; action?: '' | 'hide_post' | 'disable_user' },
+  ): Promise<AdminReportItem> {
+    const env = await this.requestEnvelope<AdminReportItem>(
+      'PATCH',
+      `/api/v1/admin/reports/${encodeURIComponent(reportId)}`,
+      { body: payload, requireAuth: true },
+    );
+    return env.data;
   }
 }

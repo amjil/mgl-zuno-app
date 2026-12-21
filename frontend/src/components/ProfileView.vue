@@ -21,6 +21,7 @@ const emit = defineEmits<{
   selectTab: [tab: ProfileTab];
   toggleFollow: [];
   toggleBlock: [];
+  toggleMute: [];
   openBlocks: [];
   reportUser: [];
   editProfile: [];
@@ -36,6 +37,9 @@ const emit = defineEmits<{
   reportPost: [post: PostItem];
   deletePost: [post: PostItem];
   sharePost: [post: PostItem];
+  editPost: [post: PostItem];
+  toggleBookmark: [post: PostItem];
+  shareDm: [post: PostItem];
   loadMore: [];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
@@ -55,6 +59,9 @@ function isMongolian(text: string): boolean {
   <template v-else-if="profile">
     <!-- Profile bio & stats column -->
     <section class="zuno-profile-card">
+      <div v-if="profile.cover_url" class="zuno-profile-cover">
+        <img :src="profile.cover_url" alt="" />
+      </div>
       <div class="zuno-profile-top">
         <div class="zuno-profile-avatar">
           <img v-if="profile.avatar_url" :src="profile.avatar_url" alt="" />
@@ -103,6 +110,17 @@ function isMongolian(text: string): boolean {
             </button>
 
             <button
+              v-if="!profile.is_blocked"
+              type="button"
+              class="zuno-vbtn mn-text"
+              :class="{ 'is-active-opt': profile.is_muted }"
+              :disabled="followBusy"
+              @click="emit('toggleMute')"
+            >
+              {{ profile.is_muted ? 'ᠳᠠᠭᠤ ᠨᠡᠭᠡᠭᠡᠬᠦ' : 'ᠳᠠᠭᠤ ᠬᠠᠭᠠᠬᠤ' }}
+            </button>
+
+            <button
               type="button"
               class="zuno-icon-btn bordered"
               title="Report user"
@@ -122,10 +140,11 @@ function isMongolian(text: string): boolean {
           {{ profile.display_name || profile.username }}
         </h2>
         <span class="zuno-post-handle">@{{ profile.username }}</span>
+        <span v-if="profile.is_private" class="zuno-vis-badge" title="Private account">🔒</span>
       </div>
 
       <p v-if="profile.is_blocked && !isOwnProfile" class="zuno-profile-bio mn-text">
-        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ\u202Fᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
+        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ&#x202F;ᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
       </p>
 
       <p
@@ -223,6 +242,9 @@ function isMongolian(text: string): boolean {
         @report="emit('reportPost', $event)"
         @delete="emit('deletePost', $event)"
         @share="emit('sharePost', $event)"
+        @toggle-bookmark="emit('toggleBookmark', $event)"
+        @edit="emit('editPost', $event)"
+        @share-dm="emit('shareDm', $event)"
         @open-lightbox="emit('openLightbox', $event)"
       />
     </template>
