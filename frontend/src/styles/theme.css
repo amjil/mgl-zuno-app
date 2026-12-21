@@ -1837,3 +1837,98 @@ mgl-candidates[variant="bar"] {
     border-left: 0;
   }
 }
+
+/* ==========================================================================
+   Group Chat Controls, Quota Pill & Member Management
+   ========================================================================== */
+
+.zuno-dm-list-head {
+  display: flex;
+  flex-direction: row; /* top -> bottom in vertical-lr */
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding-block-end: 0.5rem;
+  border-block-end: 1px solid var(--mn-line);
+}
+
+.zuno-dm-filters {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.zuno-new-group-btn {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.42rem;
+  font-size: 14.5px;
+}
+
+.zuno-new-group-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.zuno-quota-pill {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.zuno-group-bar {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0.75rem 0.55rem;
+  border-radius: 0.95rem;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line-strong);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  box-sizing: border-box;
+}
+
+.zuno-dm-sender {
+  border: 0;
+  padding: 0;
+  margin-block-end: 0.3rem;
+  background: transparent;
+  color: var(--mn-accent-deep);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.zuno-group-pick-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  overflow-x: auto;
+}
+
+.zuno-tag-chip.is-selected {
+  background: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.45);
+  color: var(--mn-accent-deep);
+}
+
+.zuno-member-ops {
+  margin-inline-start: auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.zuno-member-ops .zuno-icon-btn {
+  writing-mode: horizontal-tb;
+}

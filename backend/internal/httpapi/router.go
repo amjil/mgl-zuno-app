@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"mgl-zuno-app/internal/auth"
+	"mgl-zuno-app/internal/group"
 	"mgl-zuno-app/internal/messagingauthz"
 	"mgl-zuno-app/internal/post"
 	"mgl-zuno-app/internal/social"
@@ -32,6 +33,7 @@ type Server struct {
 	socialSvc *social.Service
 	postSvc   *post.Service
 	msgAuthz  *messagingauthz.Service
+	groupSvc  *group.Service
 }
 
 func NewRouter(
@@ -42,6 +44,7 @@ func NewRouter(
 	socialSvc *social.Service,
 	postSvc *post.Service,
 	msgAuthz *messagingauthz.Service,
+	groupSvc *group.Service,
 	allowedOrigins []string,
 ) http.Handler {
 	s := &Server{
@@ -52,6 +55,7 @@ func NewRouter(
 		socialSvc: socialSvc,
 		postSvc:   postSvc,
 		msgAuthz:  msgAuthz,
+		groupSvc:  groupSvc,
 	}
 
 	readLimiter := NewRateLimiter(30, 60)
@@ -106,6 +110,11 @@ func NewRouter(
 
 			r.With(readLimiter.Middleware).Get("/feeds/following", s.handleFollowingFeed)
 			r.With(readLimiter.Middleware).Post("/messages/authz", s.handleMintMessagingAuthz)
+
+			r.With(readLimiter.Middleware).Get("/groups/quota", s.handleGetGroupQuota)
+			r.With(readLimiter.Middleware).Get("/groups", s.handleListMyGroups)
+			r.With(writeLimiter.Middleware).Post("/groups", s.handleCreateGroup)
+			r.With(writeLimiter.Middleware).Delete("/groups/{conversation_id}", s.handleDissolveGroup)
 		})
 
 		// Public-readable endpoints (OptionalAuth enriches viewer state & filters blocks)
@@ -186,6 +195,57 @@ func (s *Server) handleMintMessagingAuthz(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeData(w, http.StatusOK, res)
+}
+
+func (s *Server) handleGetGroupQuota(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	q, err := s.groupSvc.GetQuota(r.Context(), uid)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, q)
+}
+
+func (s *Server) handleListMyGroups(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	items, err := s.groupSvc.ListCreatedBy(r.Context(), uid)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	var req group.CreateInput
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	bearer := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer "))
+	created, err := s.groupSvc.Create(r.Context(), uid, bearer, req)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleDissolveGroup(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	convID, err := uuid.Parse(chi.URLParam(r, "conversation_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid conversation_id")
+		return
+	}
+	bearer := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer "))
+	if err := s.groupSvc.Dissolve(r.Context(), uid, convID, bearer); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"dissolved": true})
 }
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
@@ -774,6 +834,20 @@ func handleDomainError(w http.ResponseWriter, err error) {
 	case errors.Is(err, user.ErrStorageUnavailable),
 		errors.Is(err, post.ErrStorageUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE", err.Error())
+	case errors.Is(err, group.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+	case errors.Is(err, group.ErrQuotaExceeded):
+		writeError(w, http.StatusForbidden, "GROUP_QUOTA_EXCEEDED", err.Error())
+	case errors.Is(err, group.ErrMemberLimitExceeded):
+		writeError(w, http.StatusUnprocessableEntity, "MEMBER_LIMIT_EXCEEDED", err.Error())
+	case errors.Is(err, group.ErrGroupNotEmpty):
+		writeError(w, http.StatusConflict, "GROUP_NOT_EMPTY", err.Error())
+	case errors.Is(err, group.ErrForbidden):
+		writeError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+	case errors.Is(err, group.ErrNotFound):
+		writeError(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", err.Error())
+	case errors.Is(err, group.ErrMessagingUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "MESSAGING_UNAVAILABLE", err.Error())
 	default:
 		slog.Error("zuno api internal error", "error", err)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")

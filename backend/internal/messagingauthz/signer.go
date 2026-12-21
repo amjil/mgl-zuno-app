@@ -306,6 +306,14 @@ func (s *Service) sign(userID uuid.UUID, actions []string, convID, targetUserID 
 	}, nil
 }
 
+// SignGroupCreate mints a short-lived group.create authorization token for mgl-messaging.
+func (s *Service) SignGroupCreate(userID uuid.UUID) (*MintResult, error) {
+	if !s.Enabled() {
+		return nil, nil
+	}
+	return s.sign(userID, []string{"group.create"}, uuid.Nil, uuid.Nil)
+}
+
 func orderUUIDs(a, b uuid.UUID) (uuid.UUID, uuid.UUID) {
 	if a.String() < b.String() {
 		return a, b

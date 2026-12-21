@@ -118,6 +118,21 @@ export interface BlockedUser {
 export type ReportTargetType = 'post' | 'user' | 'media';
 export type ReportReason = 'spam' | 'harassment' | 'misinformation' | 'illegal' | 'other';
 
+export interface GroupQuota {
+  max_groups: number;
+  used: number;
+  remaining: number;
+  can_create: boolean;
+}
+
+export interface GroupInfo {
+  group_id: string;
+  conversation_id: string;
+  creator_id: string;
+  title: string;
+  created_at: string;
+}
+
 export interface ReportItem {
   report_id: string;
   reporter_id: string;
@@ -606,5 +621,35 @@ export class ZunoApiClient {
       { body: payload, requireAuth: true },
     );
     return env.data;
+  }
+
+  // ---- Group Chat & Quotas ----
+
+  async getGroupQuota(): Promise<GroupQuota> {
+    const env = await this.requestEnvelope<GroupQuota>('GET', '/api/v1/groups/quota', {
+      requireAuth: true,
+    });
+    return env.data;
+  }
+
+  async listMyGroups(): Promise<GroupInfo[]> {
+    const env = await this.requestEnvelope<GroupInfo[]>('GET', '/api/v1/groups', {
+      requireAuth: true,
+    });
+    return env.data ?? [];
+  }
+
+  async createGroup(payload: { title: string; member_ids: string[] }): Promise<GroupInfo> {
+    const env = await this.requestEnvelope<GroupInfo>('POST', '/api/v1/groups', {
+      body: payload,
+      requireAuth: true,
+    });
+    return env.data;
+  }
+
+  async dissolveGroup(conversationId: string): Promise<void> {
+    await this.requestEnvelope('DELETE', `/api/v1/groups/${encodeURIComponent(conversationId)}`, {
+      requireAuth: true,
+    });
   }
 }

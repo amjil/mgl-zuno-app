@@ -18,6 +18,7 @@ import (
 	"mgl-zuno-app/internal/auth"
 	"mgl-zuno-app/internal/config"
 	"mgl-zuno-app/internal/events"
+	"mgl-zuno-app/internal/group"
 	"mgl-zuno-app/internal/httpapi"
 	"mgl-zuno-app/internal/messagingauthz"
 	"mgl-zuno-app/internal/post"
@@ -141,6 +142,13 @@ func main() {
 	userSvc := user.NewService(pool, storageCli)
 	socialSvc := social.NewService(pool, storageCli, verifier, eventPub)
 	postSvc := post.NewService(pool, storageCli, eventPub)
+	groupSvc := group.NewService(
+		pool,
+		cfg.MessagingEndpoint,
+		msgAuthz,
+		cfg.MaxGroupsPerUser,
+		cfg.MaxGroupMembers,
+	)
 
 	wg.Add(1)
 	go func() {
@@ -148,7 +156,7 @@ func main() {
 		oauthH.RunCleanup(ctx, 6*time.Hour, logger)
 	}()
 
-	router := httpapi.NewRouter(pool, oauthH, verifier, userSvc, socialSvc, postSvc, msgAuthz, cfg.AllowedOrigins)
+	router := httpapi.NewRouter(pool, oauthH, verifier, userSvc, socialSvc, postSvc, msgAuthz, groupSvc, cfg.AllowedOrigins)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           router,

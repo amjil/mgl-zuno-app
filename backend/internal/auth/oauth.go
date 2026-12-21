@@ -326,6 +326,7 @@ func (h *OAuthHandler) RunCleanup(ctx context.Context, interval time.Duration, l
 			sTag, err1 := h.db.Exec(runCtx, `DELETE FROM auth_sessions WHERE session_expires_at < NOW()`)
 			cTag, err2 := h.db.Exec(runCtx, `DELETE FROM consumed_events WHERE consumed_at < NOW() - INTERVAL '30 days'`)
 			oTag, err3 := h.db.Exec(runCtx, `DELETE FROM outbox_events WHERE published_at IS NOT NULL AND published_at < NOW() - INTERVAL '7 days'`)
+			_, _ = h.db.Exec(runCtx, `DELETE FROM groups WHERE status = 'creating' AND created_at < NOW() - INTERVAL '5 minutes'`)
 			cancel()
 
 			if err1 != nil || err2 != nil || err3 != nil {
