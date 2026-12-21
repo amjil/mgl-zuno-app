@@ -81,7 +81,7 @@ func main() {
 	}
 
 	userSvc := user.NewService(pool, storageCli)
-	socialSvc := social.NewService(pool, storageCli)
+	socialSvc := social.NewService(pool, storageCli, verifier)
 	postSvc := post.NewService(pool, storageCli)
 
 	var wg sync.WaitGroup

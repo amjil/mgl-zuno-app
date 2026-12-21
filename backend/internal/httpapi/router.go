@@ -52,6 +52,7 @@ func NewRouter(
 
 	readLimiter := NewRateLimiter(30, 60)
 	writeLimiter := NewRateLimiter(5, 15)
+	searchLimiter := NewRateLimiter(10, 20)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -83,12 +84,21 @@ func NewRouter(
 			r.With(writeLimiter.Middleware).Post("/users/{user}/follow", s.handleFollow)
 			r.With(writeLimiter.Middleware).Delete("/users/{user}/follow", s.handleUnfollow)
 
+			r.With(readLimiter.Middleware).Get("/users/me/blocks", s.handleListBlocks)
+			r.With(writeLimiter.Middleware).Post("/users/{user}/block", s.handleBlockUser)
+			r.With(writeLimiter.Middleware).Delete("/users/{user}/block", s.handleUnblockUser)
+
 			r.With(writeLimiter.Middleware).Post("/posts", s.handleCreatePost)
 			r.With(writeLimiter.Middleware).Patch("/posts/{post_id}", s.handleUpdatePost)
 			r.With(writeLimiter.Middleware).Delete("/posts/{post_id}", s.handleDeletePost)
 			r.With(writeLimiter.Middleware).Post("/posts/{post_id}/replies", s.handleCreateReply)
 			r.With(writeLimiter.Middleware).Post("/posts/{post_id}/like", s.handleLikePost)
 			r.With(writeLimiter.Middleware).Delete("/posts/{post_id}/like", s.handleUnlikePost)
+			r.With(writeLimiter.Middleware).Post("/posts/{post_id}/repost", s.handleRepost)
+			r.With(writeLimiter.Middleware).Delete("/posts/{post_id}/repost", s.handleUnrepost)
+			r.With(writeLimiter.Middleware).Post("/posts/{post_id}/quote", s.handleQuotePost)
+
+			r.With(writeLimiter.Middleware).Post("/reports", s.handleCreateReport)
 
 			r.With(readLimiter.Middleware).Get("/feeds/following", s.handleFollowingFeed)
 		})
@@ -107,6 +117,23 @@ func NewRouter(
 			r.Get("/posts/{post_id}/replies", s.handleListReplies)
 
 			r.Get("/feeds/explore", s.handleExploreFeed)
+
+			r.Get("/hashtags/trending", s.handleTrendingHashtags)
+			r.Get("/hashtags/{name}", s.handleGetHashtag)
+			r.Get("/hashtags/{name}/posts", s.handleListHashtagPosts)
+
+			r.With(searchLimiter.Middleware).Get("/search/users", s.handleSearchUsers)
+			r.With(searchLimiter.Middleware).Get("/search/posts", s.handleSearchPosts)
+			r.With(searchLimiter.Middleware).Get("/search/hashtags", s.handleSearchHashtags)
+		})
+
+		// Platform admin moderation endpoints
+		r.Group(func(r chi.Router) {
+			r.Use(s.verifier.RequireAdmin)
+			r.Use(readLimiter.Middleware)
+
+			r.Get("/admin/reports", s.handleAdminListReports)
+			r.Patch("/admin/reports/{report_id}", s.handleAdminResolveReport)
 		})
 	})
 
@@ -433,6 +460,237 @@ func (s *Server) handleExploreFeed(w http.ResponseWriter, r *http.Request) {
 	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
 }
 
+func (s *Server) handleRepost(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	postID, err := uuid.Parse(chi.URLParam(r, "post_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid post_id")
+		return
+	}
+	count, err := s.postSvc.Repost(r.Context(), uid, postID)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]any{
+		"reposted":     true,
+		"repost_count": count,
+	})
+}
+
+func (s *Server) handleUnrepost(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	postID, err := uuid.Parse(chi.URLParam(r, "post_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid post_id")
+		return
+	}
+	count, err := s.postSvc.Unrepost(r.Context(), uid, postID)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]any{
+		"reposted":     false,
+		"repost_count": count,
+	})
+}
+
+func (s *Server) handleQuotePost(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	targetID, err := uuid.Parse(chi.URLParam(r, "post_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid post_id")
+		return
+	}
+	var req post.CreateInput
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	req.QuotePostID = &targetID
+	req.IdempotencyKey = r.Header.Get("Idempotency-Key")
+
+	quoted, created, err := s.postSvc.Create(r.Context(), uid, req)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	status := http.StatusCreated
+	if !created {
+		status = http.StatusOK
+	}
+	writeData(w, status, quoted)
+}
+
+func (s *Server) handleTrendingHashtags(w http.ResponseWriter, r *http.Request) {
+	limit := 10
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 30 {
+			limit = n
+		}
+	}
+	items, err := s.postSvc.TrendingHashtags(r.Context(), limit)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, items)
+}
+
+func (s *Server) handleGetHashtag(w http.ResponseWriter, r *http.Request) {
+	tag, err := s.postSvc.GetHashtag(r.Context(), chi.URLParam(r, "name"))
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, tag)
+}
+
+func (s *Server) handleListHashtagPosts(w http.ResponseWriter, r *http.Request) {
+	viewer := optionalViewerID(r)
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.postSvc.ListHashtagPosts(r.Context(), viewer, chi.URLParam(r, "name"), limit, cursor)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleSearchUsers(w http.ResponseWriter, r *http.Request) {
+	viewer := optionalViewerID(r)
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.userSvc.Search(r.Context(), viewer, r.URL.Query().Get("q"), limit, cursor)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleSearchPosts(w http.ResponseWriter, r *http.Request) {
+	viewer := optionalViewerID(r)
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.postSvc.SearchPosts(r.Context(), viewer, r.URL.Query().Get("q"), limit, cursor)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleSearchHashtags(w http.ResponseWriter, r *http.Request) {
+	limit, _, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.postSvc.SearchHashtags(r.Context(), r.URL.Query().Get("q"), limit)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, items)
+}
+
+func (s *Server) handleBlockUser(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	targetID, err := s.userSvc.ResolveUserID(r.Context(), chi.URLParam(r, "user"))
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	if err := s.socialSvc.Block(r.Context(), uid, targetID); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"blocked": true})
+}
+
+func (s *Server) handleUnblockUser(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	targetID, err := s.userSvc.ResolveUserID(r.Context(), chi.URLParam(r, "user"))
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	if err := s.socialSvc.Unblock(r.Context(), uid, targetID); err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"blocked": false})
+}
+
+func (s *Server) handleListBlocks(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.socialSvc.ListBlocks(r.Context(), uid, limit, cursor)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleCreateReport(w http.ResponseWriter, r *http.Request) {
+	uid, _ := auth.UserIDFromContext(r.Context())
+	var req social.CreateReportInput
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	rep, err := s.socialSvc.CreateReport(r.Context(), uid, req)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusCreated, rep)
+}
+
+func (s *Server) handleAdminListReports(w http.ResponseWriter, r *http.Request) {
+	limit, cursor, ok := parsePageParams(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.socialSvc.ListReports(r.Context(), r.URL.Query().Get("status"), limit, cursor)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writePaginated(w, http.StatusOK, res.Items, res.NextCursor, res.HasMore)
+}
+
+func (s *Server) handleAdminResolveReport(w http.ResponseWriter, r *http.Request) {
+	reportID, err := uuid.Parse(chi.URLParam(r, "report_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid report_id")
+		return
+	}
+	var req social.ResolveReportInput
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	rep, err := s.socialSvc.ResolveReport(r.Context(), reportID, req)
+	if err != nil {
+		handleDomainError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, rep)
+}
+
 func optionalViewerID(r *http.Request) *uuid.UUID {
 	if uid, ok := auth.UserIDFromContext(r.Context()); ok {
 		return &uid
@@ -457,11 +715,14 @@ func parsePageParams(w http.ResponseWriter, r *http.Request) (int, string, bool)
 func handleDomainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, user.ErrInvalidInput),
+		errors.Is(err, user.ErrInvalidCursor),
 		errors.Is(err, social.ErrInvalidInput),
 		errors.Is(err, social.ErrInvalidCursor),
 		errors.Is(err, post.ErrInvalidInput),
 		errors.Is(err, post.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+	case errors.Is(err, post.ErrSearchTimeout):
+		writeError(w, http.StatusGatewayTimeout, "SEARCH_TIMEOUT", err.Error())
 	case errors.Is(err, user.ErrInvalidMedia),
 		errors.Is(err, post.ErrInvalidMedia):
 		writeError(w, http.StatusForbidden, "INVALID_MEDIA", err.Error())

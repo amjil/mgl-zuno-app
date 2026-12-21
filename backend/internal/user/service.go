@@ -2,6 +2,8 @@ package user
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -24,6 +26,7 @@ var (
 	ErrUsernameTaken      = errors.New("username already taken")
 	ErrInvalidMedia       = errors.New("invalid or unauthorized media")
 	ErrStorageUnavailable = errors.New("storage service unavailable")
+	ErrInvalidCursor      = errors.New("invalid pagination cursor")
 )
 
 var reservedUsernames = map[string]bool{
@@ -336,4 +339,136 @@ func ValidateWebsite(raw string) (string, error) {
 		return "", fmt.Errorf("%w: website must be an http or https url", ErrInvalidInput)
 	}
 	return s, nil
+}
+
+type SearchCard struct {
+	UserID         uuid.UUID  `json:"user_id"`
+	Username       string     `json:"username"`
+	DisplayName    string     `json:"display_name"`
+	Bio            string     `json:"bio"`
+	AvatarFileID   *uuid.UUID `json:"avatar_file_id,omitempty"`
+	AvatarURL      string     `json:"avatar_url,omitempty"`
+	FollowerCount  int64      `json:"follower_count"`
+	FollowingCount int64      `json:"following_count"`
+	IsFollowing    bool       `json:"is_following,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+type SearchResult struct {
+	Items      []SearchCard
+	NextCursor string
+	HasMore    bool
+}
+
+type userSearchCursor struct {
+	FollowerCount int64     `json:"fc"`
+	UserID        uuid.UUID `json:"id"`
+}
+
+// Search searches active users by username or display_name using pg_trgm, excluding blocked pairs.
+func (s *Service) Search(ctx context.Context, viewerID *uuid.UUID, rawQuery string, limit int, rawCursor string) (*SearchResult, error) {
+	q := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawQuery), "@")))
+	if q == "" || utf8.RuneCountInString(q) > 64 {
+		return nil, fmt.Errorf("%w: query must be 1..64 characters", ErrInvalidInput)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
+	var cur *userSearchCursor
+	if rawCursor = strings.TrimSpace(rawCursor); rawCursor != "" {
+		buf, err := base64.RawURLEncoding.DecodeString(rawCursor)
+		if err != nil {
+			return nil, ErrInvalidCursor
+		}
+		var c userSearchCursor
+		if err := json.Unmarshal(buf, &c); err != nil || c.UserID == uuid.Nil {
+			return nil, ErrInvalidCursor
+		}
+		cur = &c
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
+	args := []any{escaped, viewerUUID}
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT u.user_id, u.username, u.display_name, u.bio, u.avatar_file_id,
+		       u.follower_count, u.following_count, u.created_at,
+		       CASE WHEN $2::uuid = '00000000-0000-0000-0000-000000000000'::uuid THEN FALSE
+		            ELSE EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.following_id = u.user_id)
+		       END AS is_following
+		FROM users u
+		WHERE u.status = 'active'
+		  AND (
+		      u.normalized_username LIKE '%' || $1 || '%' ESCAPE '\'
+		      OR LOWER(u.display_name) LIKE '%' || $1 || '%' ESCAPE '\'
+		  )
+		  AND (
+		      $2::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR NOT EXISTS(
+		          SELECT 1 FROM user_blocks b
+		          WHERE (b.blocker_id = $2 AND b.blocked_id = u.user_id)
+		             OR (b.blocker_id = u.user_id AND b.blocked_id = $2)
+		      )
+		  )
+	`)
+	if cur != nil {
+		args = append(args, cur.FollowerCount, cur.UserID)
+		sb.WriteString(` AND (u.follower_count, u.user_id) < ($3, $4)`)
+	}
+	args = append(args, limit+1)
+	if cur != nil {
+		sb.WriteString(` ORDER BY u.follower_count DESC, u.user_id DESC LIMIT $5`)
+	} else {
+		sb.WriteString(` ORDER BY u.follower_count DESC, u.user_id DESC LIMIT $3`)
+	}
+
+	rows, err := s.db.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]SearchCard, 0, limit+1)
+	for rows.Next() {
+		var u SearchCard
+		if err := rows.Scan(
+			&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarFileID,
+			&u.FollowerCount, &u.FollowingCount, &u.CreatedAt, &u.IsFollowing,
+		); err != nil {
+			return nil, err
+		}
+		if s.storage != nil && u.AvatarFileID != nil {
+			u.AvatarURL = s.storage.BuildImageURL(*u.AvatarFileID, "thumbnail", viewerID, false)
+		}
+		items = append(items, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	hasMore := len(items) > limit
+	var nextCursor string
+	if hasMore {
+		items = items[:limit]
+		last := items[len(items)-1]
+		raw, _ := json.Marshal(userSearchCursor{
+			FollowerCount: last.FollowerCount,
+			UserID:        last.UserID,
+		})
+		nextCursor = base64.RawURLEncoding.EncodeToString(raw)
+	}
+
+	return &SearchResult{
+		Items:      items,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
 }

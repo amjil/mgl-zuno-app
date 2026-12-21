@@ -51,13 +51,18 @@ type followCursor struct {
 	UserID    uuid.UUID `json:"id"`
 }
 
-type Service struct {
-	db      *pgxpool.Pool
-	storage storageclient.Client
+type TokenInvalidator interface {
+	InvalidateUser(userID uuid.UUID)
 }
 
-func NewService(db *pgxpool.Pool, storage storageclient.Client) *Service {
-	return &Service{db: db, storage: storage}
+type Service struct {
+	db          *pgxpool.Pool
+	storage     storageclient.Client
+	invalidator TokenInvalidator
+}
+
+func NewService(db *pgxpool.Pool, storage storageclient.Client, invalidator TokenInvalidator) *Service {
+	return &Service{db: db, storage: storage, invalidator: invalidator}
 }
 
 // Follow creates a unidirectional follow relationship idempotently and updates counters atomically.

@@ -1,0 +1,297 @@
+package social
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	validReportTargets  = map[string]bool{"post": true, "user": true, "media": true}
+	validReportReasons  = map[string]bool{"spam": true, "harassment": true, "misinformation": true, "illegal": true, "other": true}
+	validReportStatuses = map[string]bool{"pending": true, "reviewed": true, "resolved": true, "dismissed": true}
+)
+
+type Report struct {
+	ReportID    uuid.UUID `json:"report_id"`
+	ReporterID  uuid.UUID `json:"reporter_id"`
+	TargetType  string    `json:"target_type"`
+	TargetID    uuid.UUID `json:"target_id"`
+	Reason      string    `json:"reason"`
+	Description string    `json:"description,omitempty"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type CreateReportInput struct {
+	TargetType  string    `json:"target_type"`
+	TargetID    uuid.UUID `json:"target_id"`
+	Reason      string    `json:"reason"`
+	Description string    `json:"description,omitempty"`
+}
+
+type ResolveReportInput struct {
+	Status string `json:"status"`           // reviewed | resolved | dismissed
+	Action string `json:"action,omitempty"` // "" | "hide_post" | "disable_user"
+}
+
+type ReportListResult struct {
+	Items      []Report
+	NextCursor string
+	HasMore    bool
+}
+
+func (s *Service) CreateReport(ctx context.Context, reporterID uuid.UUID, in CreateReportInput) (*Report, error) {
+	in.TargetType = strings.ToLower(strings.TrimSpace(in.TargetType))
+	in.Reason = strings.ToLower(strings.TrimSpace(in.Reason))
+	in.Description = strings.TrimSpace(in.Description)
+
+	if !validReportTargets[in.TargetType] || !validReportReasons[in.Reason] || in.TargetID == uuid.Nil {
+		return nil, fmt.Errorf("%w: invalid target_type, target_id, or reason", ErrInvalidInput)
+	}
+	if utf8.RuneCountInString(in.Description) > 1000 {
+		return nil, fmt.Errorf("%w: description exceeds 1000 characters", ErrInvalidInput)
+	}
+	if in.TargetType == "user" && in.TargetID == reporterID {
+		return nil, fmt.Errorf("%w: cannot report yourself", ErrInvalidInput)
+	}
+
+	// Verify target exists.
+	var exists bool
+	var err error
+	switch in.TargetType {
+	case "post":
+		err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM posts WHERE post_id = $1 AND deleted_at IS NULL)`, in.TargetID).Scan(&exists)
+	case "user":
+		err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE user_id = $1)`, in.TargetID).Scan(&exists)
+	case "media":
+		err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM post_media WHERE id = $1)`, in.TargetID).Scan(&exists)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
+
+	rep := &Report{
+		ReportID:    uuid.New(),
+		ReporterID:  reporterID,
+		TargetType:  in.TargetType,
+		TargetID:    in.TargetID,
+		Reason:      in.Reason,
+		Description: in.Description,
+		Status:      "pending",
+	}
+	err = s.db.QueryRow(ctx, `
+		INSERT INTO reports (report_id, reporter_id, target_type, target_id, reason, description, status)
+		VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+		RETURNING created_at, updated_at
+	`, rep.ReportID, rep.ReporterID, rep.TargetType, rep.TargetID, rep.Reason, rep.Description).Scan(
+		&rep.CreatedAt, &rep.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return rep, nil
+}
+
+func (s *Service) ListReports(ctx context.Context, status string, limit int, rawCursor string) (*ReportListResult, error) {
+	status = strings.ToLower(strings.TrimSpace(status))
+	if status != "" && !validReportStatuses[status] {
+		return nil, fmt.Errorf("%w: invalid status filter", ErrInvalidInput)
+	}
+	if limit <= 0 {
+		limit = DefaultPageLimit
+	}
+	if limit > MaxPageLimit {
+		limit = MaxPageLimit
+	}
+	cur, err := decodeFollowCursor(rawCursor)
+	if err != nil {
+		return nil, err
+	}
+
+	args := []any{status}
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT report_id, reporter_id, target_type, target_id, reason, description, status, created_at, updated_at
+		FROM reports
+		WHERE ($1 = '' OR status = $1)
+	`)
+	if cur != nil {
+		args = append(args, cur.CreatedAt, cur.UserID)
+		sb.WriteString(` AND (created_at, report_id) < ($2, $3)`)
+	}
+	args = append(args, limit+1)
+	if cur != nil {
+		sb.WriteString(` ORDER BY created_at DESC, report_id DESC LIMIT $4`)
+	} else {
+		sb.WriteString(` ORDER BY created_at DESC, report_id DESC LIMIT $2`)
+	}
+
+	rows, err := s.db.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]Report, 0, limit+1)
+	for rows.Next() {
+		var r Report
+		if err := rows.Scan(
+			&r.ReportID, &r.ReporterID, &r.TargetType, &r.TargetID,
+			&r.Reason, &r.Description, &r.Status, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	hasMore := len(items) > limit
+	var nextCursor string
+	if hasMore {
+		items = items[:limit]
+		last := items[len(items)-1]
+		nextCursor = encodeFollowCursor(last.CreatedAt, last.ReportID)
+	}
+	return &ReportListResult{
+		Items:      items,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
+}
+
+// ResolveReport updates report status and optionally hides the offending post or disables the offending user.
+func (s *Service) ResolveReport(ctx context.Context, reportID uuid.UUID, in ResolveReportInput) (*Report, error) {
+	status := strings.ToLower(strings.TrimSpace(in.Status))
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	if status != "reviewed" && status != "resolved" && status != "dismissed" {
+		return nil, fmt.Errorf("%w: status must be reviewed, resolved, or dismissed", ErrInvalidInput)
+	}
+	if action != "" && action != "hide_post" && action != "disable_user" {
+		return nil, fmt.Errorf("%w: unsupported moderation action", ErrInvalidInput)
+	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var rep Report
+	err = tx.QueryRow(ctx, `
+		UPDATE reports
+		SET status = $2, updated_at = NOW()
+		WHERE report_id = $1
+		RETURNING report_id, reporter_id, target_type, target_id, reason, description, status, created_at, updated_at
+	`, reportID, status).Scan(
+		&rep.ReportID, &rep.ReporterID, &rep.TargetType, &rep.TargetID,
+		&rep.Reason, &rep.Description, &rep.Status, &rep.CreatedAt, &rep.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var disabledUserID uuid.UUID
+
+	switch action {
+	case "hide_post":
+		targetPostID := rep.TargetID
+		if rep.TargetType == "media" {
+			err := tx.QueryRow(ctx, `SELECT post_id FROM post_media WHERE id = $1`, rep.TargetID).Scan(&targetPostID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				targetPostID = uuid.Nil
+			} else if err != nil {
+				return nil, err
+			}
+		} else if rep.TargetType != "post" {
+			return nil, fmt.Errorf("%w: hide_post requires a post or media report", ErrInvalidInput)
+		}
+
+		if targetPostID != uuid.Nil {
+			var (
+				authorID uuid.UUID
+				replyTo  *uuid.UUID
+				quoteTo  *uuid.UUID
+			)
+			err := tx.QueryRow(ctx, `
+				UPDATE posts
+				SET deleted_at = NOW(), search_text = '', updated_at = NOW()
+				WHERE post_id = $1 AND deleted_at IS NULL
+				RETURNING author_id, reply_to_post_id, quote_post_id
+			`, targetPostID).Scan(&authorID, &replyTo, &quoteTo)
+			if err == nil {
+				_, _ = tx.Exec(ctx, `UPDATE users SET post_count = GREATEST(post_count - 1, 0) WHERE user_id = $1`, authorID)
+				if replyTo != nil {
+					_, _ = tx.Exec(ctx, `UPDATE posts SET reply_count = GREATEST(reply_count - 1, 0) WHERE post_id = $1`, *replyTo)
+				}
+				if quoteTo != nil {
+					_, _ = tx.Exec(ctx, `UPDATE posts SET repost_count = GREATEST(repost_count - 1, 0) WHERE post_id = $1`, *quoteTo)
+				}
+				_, _ = tx.Exec(ctx, `DELETE FROM post_mentions WHERE post_id = $1`, targetPostID)
+				tagRows, qErr := tx.Query(ctx, `DELETE FROM post_hashtags WHERE post_id = $1 RETURNING hashtag_id`, targetPostID)
+				if qErr == nil {
+					var tagIDs []uuid.UUID
+					for tagRows.Next() {
+						var tid uuid.UUID
+						if tagRows.Scan(&tid) == nil {
+							tagIDs = append(tagIDs, tid)
+						}
+					}
+					tagRows.Close()
+					if len(tagIDs) > 0 {
+						_, _ = tx.Exec(ctx, `
+							UPDATE hashtags SET post_count = GREATEST(post_count - 1, 0)
+							WHERE hashtag_id = ANY($1)
+						`, tagIDs)
+					}
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+		}
+
+	case "disable_user":
+		targetUserID := rep.TargetID
+		if rep.TargetType == "post" {
+			if err := tx.QueryRow(ctx, `SELECT author_id FROM posts WHERE post_id = $1`, rep.TargetID).Scan(&targetUserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+		} else if rep.TargetType == "media" {
+			if err := tx.QueryRow(ctx, `SELECT owner_id FROM post_media WHERE id = $1`, rep.TargetID).Scan(&targetUserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, err
+			}
+		}
+		if targetUserID != uuid.Nil {
+			if _, err := tx.Exec(ctx, `UPDATE users SET status = 'disabled', updated_at = NOW() WHERE user_id = $1`, targetUserID); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, targetUserID); err != nil {
+				return nil, err
+			}
+			disabledUserID = targetUserID
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if disabledUserID != uuid.Nil && s.invalidator != nil {
+		s.invalidator.InvalidateUser(disabledUserID)
+	}
+	return &rep, nil
+}

@@ -42,22 +42,34 @@ type MediaItem struct {
 	Metadata     json.RawMessage `json:"metadata,omitempty"`
 }
 
+type QuotedPost struct {
+	PostID     uuid.UUID     `json:"post_id"`
+	AuthorID   uuid.UUID     `json:"author_id"`
+	Author     AuthorSummary `json:"author"`
+	Content    string        `json:"content"`
+	Visibility string        `json:"visibility"`
+	Media      []MediaItem   `json:"media"`
+	CreatedAt  time.Time     `json:"created_at"`
+}
+
 type Post struct {
-	PostID        uuid.UUID     `json:"post_id"`
-	AuthorID      uuid.UUID     `json:"author_id"`
-	Author        AuthorSummary `json:"author"`
-	Content       string        `json:"content"`
-	Visibility    string        `json:"visibility"`
-	ReplyToPostID *uuid.UUID    `json:"reply_to_post_id,omitempty"`
-	QuotePostID   *uuid.UUID    `json:"quote_post_id,omitempty"`
-	Media         []MediaItem   `json:"media"`
-	ReplyCount    int64         `json:"reply_count"`
-	LikeCount     int64         `json:"like_count"`
-	RepostCount   int64         `json:"repost_count"`
-	IsLiked       bool          `json:"is_liked"`
-	IsReposted    bool          `json:"is_reposted"`
-	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt     time.Time     `json:"updated_at"`
+	PostID           uuid.UUID     `json:"post_id"`
+	AuthorID         uuid.UUID     `json:"author_id"`
+	Author           AuthorSummary `json:"author"`
+	Content          string        `json:"content"`
+	Visibility       string        `json:"visibility"`
+	ReplyToPostID    *uuid.UUID    `json:"reply_to_post_id,omitempty"`
+	QuotePostID      *uuid.UUID    `json:"quote_post_id,omitempty"`
+	QuotePost        *QuotedPost   `json:"quote_post,omitempty"`
+	QuoteUnavailable bool          `json:"quote_unavailable,omitempty"`
+	Media            []MediaItem   `json:"media"`
+	ReplyCount       int64         `json:"reply_count"`
+	LikeCount        int64         `json:"like_count"`
+	RepostCount      int64         `json:"repost_count"`
+	IsLiked          bool          `json:"is_liked"`
+	IsReposted       bool          `json:"is_reposted"`
+	CreatedAt        time.Time     `json:"created_at"`
+	UpdatedAt        time.Time     `json:"updated_at"`
 }
 
 type MediaInput struct {
@@ -103,7 +115,7 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	if len(in.Media) > MaxMediaPerPost {
 		return nil, false, fmt.Errorf("%w: at most %d images allowed", ErrInvalidInput, MaxMediaPerPost)
 	}
-	if content == "" && len(in.Media) == 0 {
+	if content == "" && len(in.Media) == 0 && in.QuotePostID == nil {
 		return nil, false, fmt.Errorf("%w: content or media is required", ErrInvalidInput)
 	}
 
@@ -247,6 +259,22 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 		}
 	}
 
+	if err := s.syncPostHashtagsTx(ctx, tx, postID, content); err != nil {
+		return nil, false, err
+	}
+	if err := s.syncPostMentionsTx(ctx, tx, authorID, postID, content); err != nil {
+		return nil, false, err
+	}
+
+	if in.QuotePostID != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE posts SET repost_count = repost_count + 1, updated_at = NOW()
+			WHERE post_id = $1 AND deleted_at IS NULL
+		`, *in.QuotePostID); err != nil {
+			return nil, false, err
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, false, err
 	}
@@ -382,13 +410,19 @@ func (s *Service) Update(ctx context.Context, authorID, postID uuid.UUID, in Upd
 		return nil, err
 	}
 
+	if err := s.syncPostHashtagsTx(ctx, tx, postID, nextContent); err != nil {
+		return nil, err
+	}
+	if err := s.syncPostMentionsTx(ctx, tx, authorID, postID, nextContent); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return s.Get(ctx, &authorID, postID)
 }
 
-// Delete soft-deletes a post, clears search_text, and decrements author/parent counters atomically.
 func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -399,13 +433,14 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 	var (
 		ownerID uuid.UUID
 		replyTo *uuid.UUID
+		quoteTo *uuid.UUID
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT author_id, reply_to_post_id
+		SELECT author_id, reply_to_post_id, quote_post_id
 		FROM posts
 		WHERE post_id = $1 AND deleted_at IS NULL
 		FOR UPDATE
-	`, postID).Scan(&ownerID, &replyTo)
+	`, postID).Scan(&ownerID, &replyTo, &quoteTo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -424,6 +459,13 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 		return err
 	}
 
+	if err := clearPostHashtagsTx(ctx, tx, postID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM post_mentions WHERE post_id = $1`, postID); err != nil {
+		return err
+	}
+
 	if _, err := tx.Exec(ctx, `
 		UPDATE users
 		SET post_count = GREATEST(post_count - 1, 0), updated_at = NOW()
@@ -438,6 +480,15 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 			SET reply_count = GREATEST(reply_count - 1, 0), updated_at = NOW()
 			WHERE post_id = $1
 		`, *replyTo); err != nil {
+			return err
+		}
+	}
+	if quoteTo != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE posts
+			SET repost_count = GREATEST(repost_count - 1, 0), updated_at = NOW()
+			WHERE post_id = $1
+		`, *quoteTo); err != nil {
 			return err
 		}
 	}
@@ -923,6 +974,9 @@ func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts [
 		posts[i].IsLiked = likedSet[posts[i].PostID]
 		posts[i].IsReposted = repostedSet[posts[i].PostID]
 	}
+	if err := s.hydrateQuotePosts(ctx, viewerID, posts); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -1023,4 +1077,391 @@ func clampLimit(limit int) int {
 		return MaxPageLimit
 	}
 	return limit
+}
+
+// Repost records an idempotent plain repost and increments repost_count atomically.
+func (s *Service) Repost(ctx context.Context, userID, postID uuid.UUID) (int64, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	if err := s.ensurePostInteractableTx(ctx, tx, userID, postID); err != nil {
+		return 0, err
+	}
+
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO post_reposts (user_id, post_id)
+		VALUES ($1, $2)
+		ON CONFLICT (user_id, post_id) DO NOTHING
+	`, userID, postID)
+	if err != nil {
+		return 0, err
+	}
+
+	var repostCount int64
+	if tag.RowsAffected() > 0 {
+		err = tx.QueryRow(ctx, `
+			UPDATE posts SET repost_count = repost_count + 1
+			WHERE post_id = $1
+			RETURNING repost_count
+		`, postID).Scan(&repostCount)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT repost_count FROM posts WHERE post_id = $1`, postID).Scan(&repostCount)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return repostCount, nil
+}
+
+// Unrepost removes an existing plain repost idempotently and decrements repost_count.
+func (s *Service) Unrepost(ctx context.Context, userID, postID uuid.UUID) (int64, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM posts WHERE post_id = $1 AND deleted_at IS NULL)`, postID).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, ErrNotFound
+	}
+
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM post_reposts
+		WHERE user_id = $1 AND post_id = $2
+	`, userID, postID)
+	if err != nil {
+		return 0, err
+	}
+
+	var repostCount int64
+	if tag.RowsAffected() > 0 {
+		err = tx.QueryRow(ctx, `
+			UPDATE posts SET repost_count = GREATEST(repost_count - 1, 0)
+			WHERE post_id = $1
+			RETURNING repost_count
+		`, postID).Scan(&repostCount)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT repost_count FROM posts WHERE post_id = $1`, postID).Scan(&repostCount)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return repostCount, nil
+}
+
+// hydrateQuotePosts batch-loads 1-level quoted posts respecting visibility and blocks;
+// deleted, blocked, or unauthorized originals are surfaced as QuoteUnavailable = true.
+func (s *Service) hydrateQuotePosts(ctx context.Context, viewerID *uuid.UUID, posts []Post) error {
+	quoteSet := make(map[uuid.UUID]struct{})
+	quoteIDs := make([]uuid.UUID, 0)
+	for i := range posts {
+		if posts[i].QuotePostID != nil && *posts[i].QuotePostID != uuid.Nil {
+			qid := *posts[i].QuotePostID
+			if _, ok := quoteSet[qid]; !ok {
+				quoteSet[qid] = struct{}{}
+				quoteIDs = append(quoteIDs, qid)
+			}
+		}
+	}
+	if len(quoteIDs) == 0 {
+		return nil
+	}
+
+	var viewerUUID uuid.UUID
+	if viewerID != nil {
+		viewerUUID = *viewerID
+	}
+
+	rows, err := s.db.Query(ctx, `
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.created_at,
+		       u.username, u.display_name, u.avatar_file_id
+		FROM posts p
+		JOIN users u ON u.user_id = p.author_id
+		WHERE p.post_id = ANY($1)
+		  AND p.deleted_at IS NULL
+		  AND u.status = 'active'
+		  AND (
+		      p.visibility = 'public'
+		      OR p.author_id = $2
+		      OR (
+		          $2 <> '00000000-0000-0000-0000-000000000000'::uuid
+		          AND p.visibility = 'followers'
+		          AND EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = $2 AND f.following_id = p.author_id)
+		      )
+		  )
+		  AND (
+		      $2 = '00000000-0000-0000-0000-000000000000'::uuid
+		      OR NOT EXISTS(
+		          SELECT 1 FROM user_blocks b
+		          WHERE (b.blocker_id = $2 AND b.blocked_id = p.author_id)
+		             OR (b.blocker_id = p.author_id AND b.blocked_id = $2)
+		      )
+		  )
+	`, quoteIDs, viewerUUID)
+	if err != nil {
+		return err
+	}
+
+	byID := make(map[uuid.UUID]*QuotedPost, len(quoteIDs))
+	visibleIDs := make([]uuid.UUID, 0, len(quoteIDs))
+	for rows.Next() {
+		qp := &QuotedPost{Media: []MediaItem{}}
+		if scanErr := rows.Scan(
+			&qp.PostID, &qp.AuthorID, &qp.Content, &qp.Visibility, &qp.CreatedAt,
+			&qp.Author.Username, &qp.Author.DisplayName, &qp.Author.AvatarFileID,
+		); scanErr != nil {
+			rows.Close()
+			return scanErr
+		}
+		qp.Author.UserID = qp.AuthorID
+		if s.storage != nil && qp.Author.AvatarFileID != nil {
+			qp.Author.AvatarURL = s.storage.BuildImageURL(*qp.Author.AvatarFileID, "thumbnail", viewerID, false)
+		}
+		byID[qp.PostID] = qp
+		visibleIDs = append(visibleIDs, qp.PostID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	if len(visibleIDs) > 0 {
+		mRows, err := s.db.Query(ctx, `
+			SELECT id, post_id, file_id, display_order, alt_text, metadata
+			FROM post_media
+			WHERE post_id = ANY($1)
+			ORDER BY post_id, display_order ASC
+		`, visibleIDs)
+		if err != nil {
+			return err
+		}
+		for mRows.Next() {
+			var (
+				pid  uuid.UUID
+				m    MediaItem
+				meta []byte
+			)
+			if scanErr := mRows.Scan(&m.ID, &pid, &m.FileID, &m.DisplayOrder, &m.AltText, &meta); scanErr != nil {
+				mRows.Close()
+				return scanErr
+			}
+			if len(meta) > 0 && string(meta) != "{}" {
+				m.Metadata = json.RawMessage(meta)
+			}
+			if qp, ok := byID[pid]; ok {
+				if s.storage != nil {
+					needsGrant := qp.Visibility == "followers" || isPrivateMediaMeta(m.Metadata)
+					m.URL = s.storage.BuildImageURL(m.FileID, "medium", viewerID, needsGrant)
+					m.ThumbnailURL = s.storage.BuildImageURL(m.FileID, "thumbnail", viewerID, needsGrant)
+				}
+				qp.Media = append(qp.Media, m)
+			}
+		}
+		mRows.Close()
+		if err := mRows.Err(); err != nil {
+			return err
+		}
+	}
+
+	for i := range posts {
+		if posts[i].QuotePostID == nil || *posts[i].QuotePostID == uuid.Nil {
+			continue
+		}
+		if qp, ok := byID[*posts[i].QuotePostID]; ok {
+			posts[i].QuotePost = qp
+			posts[i].QuoteUnavailable = false
+		} else {
+			posts[i].QuotePost = nil
+			posts[i].QuoteUnavailable = true
+		}
+	}
+	return nil
+}
+
+func (s *Service) syncPostHashtagsTx(ctx context.Context, tx pgx.Tx, postID uuid.UUID, content string) error {
+	extracted := ExtractHashtags(content)
+
+	// Load existing tag IDs bound to this post.
+	oldRows, err := tx.Query(ctx, `SELECT hashtag_id FROM post_hashtags WHERE post_id = $1`, postID)
+	if err != nil {
+		return err
+	}
+	oldSet := make(map[uuid.UUID]struct{})
+	for oldRows.Next() {
+		var id uuid.UUID
+		if scanErr := oldRows.Scan(&id); scanErr != nil {
+			oldRows.Close()
+			return scanErr
+		}
+		oldSet[id] = struct{}{}
+	}
+	oldRows.Close()
+	if err := oldRows.Err(); err != nil {
+		return err
+	}
+
+	newSet := make(map[uuid.UUID]struct{}, len(extracted))
+	for _, tag := range extracted {
+		var tagID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			INSERT INTO hashtags (hashtag_id, name, normalized_name)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (normalized_name)
+			DO UPDATE SET normalized_name = EXCLUDED.normalized_name
+			RETURNING hashtag_id
+		`, uuid.New(), tag.Display, tag.Normalized).Scan(&tagID)
+		if err != nil {
+			return err
+		}
+		newSet[tagID] = struct{}{}
+	}
+
+	var toRemove, toAdd []uuid.UUID
+	for id := range oldSet {
+		if _, keep := newSet[id]; !keep {
+			toRemove = append(toRemove, id)
+		}
+	}
+	for id := range newSet {
+		if _, had := oldSet[id]; !had {
+			toAdd = append(toAdd, id)
+		}
+	}
+
+	if len(toRemove) > 0 {
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM post_hashtags
+			WHERE post_id = $1 AND hashtag_id = ANY($2)
+		`, postID, toRemove); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE hashtags
+			SET post_count = GREATEST(post_count - 1, 0)
+			WHERE hashtag_id IN (
+				SELECT hashtag_id FROM hashtags WHERE hashtag_id = ANY($1) ORDER BY hashtag_id FOR UPDATE
+			)
+		`, toRemove); err != nil {
+			return err
+		}
+	}
+
+	if len(toAdd) > 0 {
+		for _, id := range toAdd {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO post_hashtags (post_id, hashtag_id)
+				VALUES ($1, $2)
+				ON CONFLICT DO NOTHING
+			`, postID, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE hashtags
+			SET post_count = post_count + 1
+			WHERE hashtag_id IN (
+				SELECT hashtag_id FROM hashtags WHERE hashtag_id = ANY($1) ORDER BY hashtag_id FOR UPDATE
+			)
+		`, toAdd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clearPostHashtagsTx(ctx context.Context, tx pgx.Tx, postID uuid.UUID) error {
+	rows, err := tx.Query(ctx, `
+		DELETE FROM post_hashtags
+		WHERE post_id = $1
+		RETURNING hashtag_id
+	`, postID)
+	if err != nil {
+		return err
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			rows.Close()
+			return scanErr
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE hashtags
+		SET post_count = GREATEST(post_count - 1, 0)
+		WHERE hashtag_id IN (
+			SELECT hashtag_id FROM hashtags WHERE hashtag_id = ANY($1) ORDER BY hashtag_id FOR UPDATE
+		)
+	`, ids)
+	return err
+}
+
+func (s *Service) syncPostMentionsTx(ctx context.Context, tx pgx.Tx, authorID, postID uuid.UUID, content string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM post_mentions WHERE post_id = $1`, postID); err != nil {
+		return err
+	}
+	usernames := ExtractMentions(content)
+	if len(usernames) == 0 {
+		return nil
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT u.user_id
+		FROM users u
+		WHERE u.normalized_username = ANY($1)
+		  AND u.status = 'active'
+		  AND u.user_id <> $2
+		  AND NOT EXISTS(
+		      SELECT 1 FROM user_blocks b
+		      WHERE (b.blocker_id = $2 AND b.blocked_id = u.user_id)
+		         OR (b.blocker_id = u.user_id AND b.blocked_id = $2)
+		  )
+	`, usernames, authorID)
+	if err != nil {
+		return err
+	}
+	var mentionedIDs []uuid.UUID
+	for rows.Next() {
+		var uid uuid.UUID
+		if scanErr := rows.Scan(&uid); scanErr != nil {
+			rows.Close()
+			return scanErr
+		}
+		mentionedIDs = append(mentionedIDs, uid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, uid := range mentionedIDs {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO post_mentions (post_id, mentioned_user_id)
+			VALUES ($1, $2)
+			ON CONFLICT DO NOTHING
+		`, postID, uid); err != nil {
+			return err
+		}
+	}
+	return nil
 }

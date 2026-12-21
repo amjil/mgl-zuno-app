@@ -19,6 +19,46 @@ func TestNormalizeSearchText(t *testing.T) {
 	}
 }
 
+func TestExtractHashtags_MongolianDeduplicationAndURLSkip(t *testing.T) {
+	t.Parallel()
+
+	content := "ᠰᠠᠢᠨ #ᠮᠣᠩᠭᠣᠯ\u180B (#Монгол) #ᠮᠣᠩᠭᠣᠯ https://zuno.amjil.net/#anchor #123_ok"
+	tags := ExtractHashtags(content)
+	if len(tags) != 3 {
+		t.Fatalf("expected 3 unique hashtags, got %+v", tags)
+	}
+	if tags[0].Normalized != "ᠮᠣᠩᠭᠣᠯ" || tags[0].Display != "ᠮᠣᠩᠭᠣᠯ\u180B" {
+		t.Fatalf("unexpected first tag: %+v", tags[0])
+	}
+	if tags[1].Normalized != "монгол" {
+		t.Fatalf("unexpected second tag: %+v", tags[1])
+	}
+	if tags[2].Normalized != "123_ok" {
+		t.Fatalf("unexpected third tag: %+v", tags[2])
+	}
+}
+
+func TestExtractMentions_IgnoresEmails(t *testing.T) {
+	t.Parallel()
+
+	content := "Hi @Amjilt, contact test@example.com or (@zuno_dev) and @amjilt!"
+	mentions := ExtractMentions(content)
+	if len(mentions) != 2 || mentions[0] != "amjilt" || mentions[1] != "zuno_dev" {
+		t.Fatalf("unexpected mentions: %+v", mentions)
+	}
+}
+
+func TestHasTokenWithMinAlnum(t *testing.T) {
+	t.Parallel()
+
+	if HasTokenWithMinAlnum([]string{"###", "...", "a"}, 2) {
+		t.Fatal("punctuation and single char should fail min alnum 2")
+	}
+	if !HasTokenWithMinAlnum([]string{"###", "ᠮᠣᠩ"}, 2) {
+		t.Fatal("Mongolian token should satisfy min alnum 2")
+	}
+}
+
 func TestPostCursorRoundTrip(t *testing.T) {
 	t.Parallel()
 
