@@ -1,0 +1,18 @@
+import { createApp } from 'vue';
+import 'mgl-common-ui/mgl-common-ui.css';
+import 'mgl-web-ime/mgl-web-ime.css';
+import './styles/theme.css';
+
+import { initVisualViewport, install as installMongolianUI } from 'mgl-common-ui';
+import App from './App.vue';
+
+initVisualViewport();
+installMongolianUI({
+  selector: '.zuno-stream.mn-surface',
+  wheel: true,
+  keyboard: true,
+  drag: true,
+  historySwipe: false,
+});
+
+createApp(App).mount('#app');

@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { wrapEmoji } from 'mgl-common-ui';
+import type { PostItem } from '../api/zuno';
+
+const AVATAR_PALETTE = ['#2563eb', '#4f46e5', '#0284c7', '#7c3aed', '#0d9488'];
+
+const props = defineProps<{
+  post: PostItem;
+  currentUserId?: string;
+  isDetail?: boolean;
+}>();
+
+const emit = defineEmits<{
+  openPost: [post: PostItem];
+  openProfile: [username: string];
+  toggleLike: [post: PostItem];
+  reply: [post: PostItem];
+  delete: [post: PostItem];
+  openLightbox: [payload: { urls: string[]; index: number }];
+}>();
+
+const isMine = computed(
+  () => Boolean(props.currentUserId && props.currentUserId === props.post.author_id),
+);
+
+const authorName = computed(
+  () => props.post.author?.display_name || props.post.author?.username || 'user',
+);
+
+const authorInitial = computed(
+  () => Array.from(authorName.value.trim())[0]?.toUpperCase() || 'Z',
+);
+
+const avatarBg = computed(() => {
+  const id = props.post.author_id || '0';
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return AVATAR_PALETTE[h % AVATAR_PALETTE.length];
+});
+
+const hasMongolian = computed(() => /[\u1800-\u18AF]/.test(props.post.content));
+const isAuthorMongolian = computed(() => /[\u1800-\u18AF]/.test(authorName.value));
+
+const safeContentHtml = computed(() => (props.post.content ? wrapEmoji(props.post.content) : ''));
+
+const timeLabel = computed(() => {
+  const d = new Date(props.post.created_at);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (diffSec < 60) return 'now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+});
+
+function openImage(index: number): void {
+  const urls = props.post.media.map((m) => m.url || m.thumbnail_url || '').filter(Boolean);
+  if (urls.length > 0) {
+    emit('openLightbox', { urls, index: Math.min(index, urls.length - 1) });
+  }
+}
+</script>
+
+<template>
+  <article
+    class="zuno-post-card"
+    :class="{ 'is-detail': isDetail }"
+    @click="!isDetail && emit('openPost', post)"
+  >
+    <!-- Top-left author avatar & metadata column -->
+    <header class="zuno-post-head">
+      <button
+        type="button"
+        class="zuno-post-avatar"
+        :style="{ background: post.author?.avatar_url ? 'transparent' : avatarBg }"
+        @click.stop="emit('openProfile', post.author.username)"
+      >
+        <img v-if="post.author?.avatar_url" :src="post.author.avatar_url" alt="" />
+        <span v-else>{{ authorInitial }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-post-author"
+        :class="isAuthorMongolian ? 'mn-text' : 'is-sideways'"
+        @click.stop="emit('openProfile', post.author.username)"
+      >
+        {{ authorName }}
+      </button>
+
+      <span class="zuno-post-handle">@{{ post.author.username }}</span>
+      <time class="zuno-post-time" :datetime="post.created_at">{{ timeLabel }}</time>
+
+      <span
+        v-if="post.visibility === 'followers'"
+        class="zuno-vis-badge"
+        title="Followers only"
+      >
+        🔒
+      </span>
+    </header>
+
+    <!-- Post content & up to 4 images -->
+    <div class="zuno-post-body-col">
+      <p
+        v-if="safeContentHtml"
+        class="zuno-post-content"
+        :class="hasMongolian ? 'mn-text' : 'is-non-mongolian'"
+        v-html="safeContentHtml"
+      />
+
+      <div
+        v-if="post.media.length > 0"
+        class="zuno-media-grid"
+        :data-count="Math.min(4, post.media.length)"
+        @click.stop
+      >
+        <button
+          v-for="(m, idx) in post.media.slice(0, 4)"
+          :key="m.id"
+          type="button"
+          class="zuno-media-cell"
+          @click="openImage(idx)"
+        >
+          <img :src="m.thumbnail_url || m.url" :alt="m.alt_text || 'image'" loading="lazy" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Right-edge engagement bar (reply, like, delete) -->
+    <footer class="zuno-post-actions" @click.stop>
+      <button
+        type="button"
+        class="zuno-act-btn"
+        title="ᠬᠠᠷᠢᠭᠤᠯᠬᠤ (Reply)"
+        @click="emit('reply', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+        <span v-if="post.reply_count > 0" class="zuno-act-count">{{ post.reply_count }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-act-btn"
+        :class="{ 'is-liked': post.is_liked }"
+        title="ᠲᠠᠭᠠᠯᠠᠬᠤ (Like)"
+        @click="emit('toggleLike', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" :fill="post.is_liked ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+        </svg>
+        <span v-if="post.like_count > 0" class="zuno-act-count">{{ post.like_count }}</span>
+      </button>
+
+      <button
+        v-if="isMine"
+        type="button"
+        class="zuno-act-btn is-delete"
+        title="ᠤᠰᠠᠳᠬᠠᠬᠤ (Delete)"
+        @click="emit('delete', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6" />
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+          <path d="M10 11v6M14 11v6" />
+        </svg>
+      </button>
+    </footer>
+  </article>
+</template>
