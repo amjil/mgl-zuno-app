@@ -14,7 +14,13 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@mgl-messaging": ["../../mgl-messaging/src/sdk/messaging/index.ts"],
+      "@mgl-messaging/*": ["../../mgl-messaging/src/sdk/messaging/*"],
+      "vue": ["./node_modules/vue"]
+    }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue"]
 }

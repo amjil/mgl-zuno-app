@@ -1516,3 +1516,235 @@ mgl-candidates[variant="bar"] {
 .zuno-unblock-btn {
   margin-inline-start: auto;
 }
+
+/* ==========================================================================
+   Phase 3: External Nomio Reference Card, Notification Badge & Vertical DM
+   ========================================================================== */
+
+.zuno-rail-btn {
+  position: relative;
+}
+
+.zuno-rail-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 1.1rem;
+  height: 1.1rem;
+  padding: 0 0.22rem;
+  border-radius: 999px;
+  background: var(--mn-indigo);
+  border: 2px solid var(--zuno-rail-bg);
+  color: #ffffff;
+  font-family: var(--mn-font-ui);
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.zuno-ext-card {
+  flex: 0 0 auto;
+  max-width: 13rem;
+  padding: 0.7rem 0.65rem;
+  border-radius: 0.85rem;
+  background: linear-gradient(160deg, #f3f7ff, #eef2ff);
+  border: 1px solid rgba(37, 99, 235, 0.24);
+  border-left: 3.5px solid var(--mn-accent);
+  color: var(--mn-text);
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.38rem;
+  box-sizing: border-box;
+}
+
+.zuno-ext-badge {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--mn-indigo);
+  background: rgba(79, 70, 229, 0.12);
+  padding: 0.24rem 0.14rem;
+  border-radius: 0.35rem;
+}
+
+.zuno-ext-title {
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.zuno-ext-excerpt {
+  margin: 0;
+  font-size: 14px;
+  color: var(--mn-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zuno-ext-open {
+  writing-mode: horizontal-tb;
+  margin-inline-start: auto;
+  color: var(--mn-accent);
+  font-weight: 700;
+}
+
+.zuno-dm-list {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.7rem 0.55rem;
+  border-radius: 1rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line-strong);
+  box-sizing: border-box;
+}
+
+.zuno-dm-item {
+  border: 1px solid transparent;
+  border-radius: 0.7rem;
+  padding: 0.6rem 0.45rem;
+  background: var(--zuno-spine-bg);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.zuno-dm-item.active {
+  background: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+.zuno-dm-bubble {
+  flex: 0 0 auto;
+  max-width: 16rem;
+  padding: 0.75rem 0.7rem;
+  border-radius: 0.9rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line);
+  box-shadow: var(--zuno-shadow-sm);
+  box-sizing: border-box;
+}
+
+.zuno-dm-bubble.is-mine {
+  background: #edf4ff;
+  border-color: rgba(37, 99, 235, 0.25);
+  border-left: 3px solid var(--mn-accent);
+}
+
+.zuno-dm-composer {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0.75rem 0.6rem;
+  border-radius: 1rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  box-sizing: border-box;
+}
+
+.zuno-notif-drawer {
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  height: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px));
+  max-height: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px));
+  width: min(38rem, 94vw);
+  background: var(--mn-surface);
+  border-left: 1px solid var(--mn-line-strong);
+  box-shadow: -16px 0 44px rgba(15, 28, 52, 0.18);
+  padding:
+    calc(1rem + var(--mn-safe-top, 0px))
+    calc(0.9rem + var(--mn-safe-right, 0px))
+    calc(1rem + var(--mn-safe-bottom, 0px))
+    0.9rem;
+  gap: 0.75rem;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.zuno-notif-header,
+.zuno-notif-header-actions,
+.zuno-notif-tabs,
+.zuno-notif-meta,
+.zuno-pref-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.zuno-notif-list,
+.zuno-notif-prefs {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0.6rem;
+}
+
+.zuno-notif-tab {
+  border: 1px solid var(--mn-line);
+  border-radius: 0.7rem;
+  background: var(--zuno-spine-bg);
+  padding: 0.5rem 0.35rem;
+  cursor: pointer;
+}
+
+.zuno-notif-tab.active {
+  background: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+.zuno-notif-card,
+.zuno-pref-row {
+  flex: 0 0 auto;
+  max-width: 14rem;
+  padding: 0.7rem 0.6rem;
+  border-radius: 0.85rem;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.zuno-notif-card.is-unread {
+  border-color: rgba(37, 99, 235, 0.4);
+  background: #edf4ff;
+}
+
+.zuno-notif-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--mn-accent);
+}
+
+.zuno-notif-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.zuno-notif-body {
+  margin: 0;
+  font-size: 14px;
+  color: var(--mn-muted);
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"mgl-zuno-app/internal/events"
 	"mgl-zuno-app/internal/storageclient"
 )
 
@@ -42,6 +44,14 @@ type MediaItem struct {
 	Metadata     json.RawMessage `json:"metadata,omitempty"`
 }
 
+type ExternalRef struct {
+	SourceApp       string `json:"source_app"`
+	SourceContentID string `json:"source_content_id"`
+	SourceURL       string `json:"source_url"`
+	Title           string `json:"title,omitempty"`
+	Excerpt         string `json:"excerpt,omitempty"`
+}
+
 type QuotedPost struct {
 	PostID     uuid.UUID     `json:"post_id"`
 	AuthorID   uuid.UUID     `json:"author_id"`
@@ -62,6 +72,7 @@ type Post struct {
 	QuotePostID      *uuid.UUID    `json:"quote_post_id,omitempty"`
 	QuotePost        *QuotedPost   `json:"quote_post,omitempty"`
 	QuoteUnavailable bool          `json:"quote_unavailable,omitempty"`
+	ExternalRef      *ExternalRef  `json:"external_ref,omitempty"`
 	Media            []MediaItem   `json:"media"`
 	ReplyCount       int64         `json:"reply_count"`
 	LikeCount        int64         `json:"like_count"`
@@ -83,6 +94,7 @@ type CreateInput struct {
 	ReplyToPostID  *uuid.UUID   `json:"reply_to_post_id,omitempty"`
 	QuotePostID    *uuid.UUID   `json:"quote_post_id,omitempty"`
 	Media          []MediaInput `json:"media,omitempty"`
+	ExternalRef    *ExternalRef `json:"external_ref,omitempty"`
 	IdempotencyKey string       `json:"-"`
 }
 
@@ -100,10 +112,11 @@ type PageResult struct {
 type Service struct {
 	db      *pgxpool.Pool
 	storage storageclient.Client
+	pub     *events.Publisher
 }
 
-func NewService(db *pgxpool.Pool, storage storageclient.Client) *Service {
-	return &Service{db: db, storage: storage}
+func NewService(db *pgxpool.Pool, storage storageclient.Client, pub *events.Publisher) *Service {
+	return &Service{db: db, storage: storage, pub: pub}
 }
 
 // Create creates a new post or reply atomically with media attachment verification and Idempotency-Key deduplication.
@@ -115,7 +128,11 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	if len(in.Media) > MaxMediaPerPost {
 		return nil, false, fmt.Errorf("%w: at most %d images allowed", ErrInvalidInput, MaxMediaPerPost)
 	}
-	if content == "" && len(in.Media) == 0 && in.QuotePostID == nil {
+	extRef, err := validateExternalRef(in.ExternalRef)
+	if err != nil {
+		return nil, false, err
+	}
+	if content == "" && len(in.Media) == 0 && in.QuotePostID == nil && extRef == nil {
 		return nil, false, fmt.Errorf("%w: content or media is required", ErrInvalidInput)
 	}
 
@@ -214,14 +231,25 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 
 	postID := uuid.New()
 	searchText := buildPostSearchText(content, in.Media)
+	if extRef != nil {
+		searchText = strings.TrimSpace(searchText + " " + extRef.Title + " " + extRef.Excerpt)
+	}
+	var extJSON any
+	if extRef != nil {
+		raw, marshalErr := json.Marshal(extRef)
+		if marshalErr != nil {
+			return nil, false, marshalErr
+		}
+		extJSON = raw
+	}
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO posts (
 			post_id, author_id, client_post_id, content, search_text,
-			visibility, reply_to_post_id, quote_post_id
+			visibility, reply_to_post_id, quote_post_id, external_ref
 		)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8)
-	`, postID, authorID, clientPostID, content, searchText, vis, in.ReplyToPostID, in.QuotePostID)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9::jsonb)
+	`, postID, authorID, clientPostID, content, searchText, vis, in.ReplyToPostID, in.QuotePostID, extJSON)
 	if err != nil {
 		return nil, false, err
 	}
@@ -262,7 +290,8 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	if err := s.syncPostHashtagsTx(ctx, tx, postID, content); err != nil {
 		return nil, false, err
 	}
-	if err := s.syncPostMentionsTx(ctx, tx, authorID, postID, content); err != nil {
+	mentionedIDs, err := s.syncPostMentionsTx(ctx, tx, authorID, postID, content)
+	if err != nil {
 		return nil, false, err
 	}
 
@@ -275,9 +304,15 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 		}
 	}
 
+	pendingNotes, err := s.enqueueCreateEventsTx(ctx, tx, authorID, postID, vis, content, in, mentionedIDs)
+	if err != nil {
+		return nil, false, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, false, err
 	}
+	s.flushNotifications(pendingNotes)
 
 	p, err := s.Get(ctx, &authorID, postID)
 	return p, true, err
@@ -290,8 +325,8 @@ func (s *Service) Get(ctx context.Context, viewerID *uuid.UUID, postID uuid.UUID
 	}
 
 	var p Post
-	err := s.db.QueryRow(ctx, `
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+	err := scanPostBase(s.db.QueryRow(ctx, `
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
@@ -315,10 +350,7 @@ func (s *Service) Get(ctx context.Context, viewerID *uuid.UUID, postID uuid.UUID
 		             OR (b.blocker_id = p.author_id AND b.blocked_id = $2)
 		      )
 		  )
-	`, postID, viewerUUID).Scan(
-		&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID,
-		&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt,
-	)
+	`, postID, viewerUUID), &p)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -345,12 +377,16 @@ func (s *Service) Update(ctx context.Context, authorID, postID uuid.UUID, in Upd
 		curContent string
 		curVis     string
 	)
+	var (
+		quoteID *uuid.UUID
+		extRaw  []byte
+	)
 	err = tx.QueryRow(ctx, `
-		SELECT author_id, content, visibility
+		SELECT author_id, content, visibility, quote_post_id, external_ref
 		FROM posts
 		WHERE post_id = $1 AND deleted_at IS NULL
 		FOR UPDATE
-	`, postID).Scan(&ownerID, &curContent, &curVis)
+	`, postID).Scan(&ownerID, &curContent, &curVis, &quoteID, &extRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -397,7 +433,7 @@ func (s *Service) Update(ctx context.Context, authorID, postID uuid.UUID, in Upd
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if nextContent == "" && len(mediaInputs) == 0 {
+	if nextContent == "" && len(mediaInputs) == 0 && quoteID == nil && len(extRaw) == 0 {
 		return nil, fmt.Errorf("%w: content cannot be empty on a text-only post", ErrInvalidInput)
 	}
 
@@ -413,7 +449,7 @@ func (s *Service) Update(ctx context.Context, authorID, postID uuid.UUID, in Upd
 	if err := s.syncPostHashtagsTx(ctx, tx, postID, nextContent); err != nil {
 		return nil, err
 	}
-	if err := s.syncPostMentionsTx(ctx, tx, authorID, postID, nextContent); err != nil {
+	if _, err := s.syncPostMentionsTx(ctx, tx, authorID, postID, nextContent); err != nil {
 		return nil, err
 	}
 
@@ -493,7 +529,22 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 		}
 	}
 
-	return tx.Commit(ctx)
+	if s.pub != nil {
+		if err := s.pub.Enqueue(ctx, tx, events.SubjectPostDeleted, map[string]any{
+			"post_id":   postID,
+			"author_id": authorID,
+		}); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.pub != nil {
+		s.pub.Notify()
+	}
+	return nil
 }
 
 // Like records an idempotent like and increments like_count atomically.
@@ -518,7 +569,8 @@ func (s *Service) Like(ctx context.Context, userID, postID uuid.UUID) (int64, er
 	}
 
 	var likeCount int64
-	if tag.RowsAffected() > 0 {
+	created := tag.RowsAffected() > 0
+	if created {
 		err = tx.QueryRow(ctx, `
 			UPDATE posts SET like_count = like_count + 1
 			WHERE post_id = $1
@@ -531,9 +583,18 @@ func (s *Service) Like(ctx context.Context, userID, postID uuid.UUID) (int64, er
 		return 0, err
 	}
 
+	var pending []events.NotificationDispatch
+	if created {
+		pending, err = s.enqueueLikeEventsTx(ctx, tx, userID, postID)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
+	s.flushNotifications(pending)
 	return likeCount, nil
 }
 
@@ -601,7 +662,7 @@ func (s *Service) ListReplies(ctx context.Context, viewerID *uuid.UUID, postID u
 	args := []any{postID, viewerUUID}
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
@@ -656,7 +717,7 @@ func (s *Service) ListByAuthor(ctx context.Context, viewerID *uuid.UUID, targetA
 	args := []any{targetAuthorID, viewerUUID}
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
@@ -707,7 +768,7 @@ func (s *Service) FollowingFeed(ctx context.Context, viewerID uuid.UUID, limit i
 	args := []any{viewerID}
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
@@ -758,7 +819,7 @@ func (s *Service) ExploreFeed(ctx context.Context, viewerID *uuid.UUID, limit in
 	args := []any{viewerUUID}
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
@@ -805,10 +866,7 @@ func (s *Service) scanAndPaginate(ctx context.Context, viewerID *uuid.UUID, quer
 	posts := make([]Post, 0, limit+1)
 	for rows.Next() {
 		var p Post
-		if err := rows.Scan(
-			&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID,
-			&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt,
-		); err != nil {
+		if err := scanPostBase(rows, &p); err != nil {
 			return nil, err
 		}
 		posts = append(posts, p)
@@ -1101,7 +1159,8 @@ func (s *Service) Repost(ctx context.Context, userID, postID uuid.UUID) (int64, 
 	}
 
 	var repostCount int64
-	if tag.RowsAffected() > 0 {
+	created := tag.RowsAffected() > 0
+	if created {
 		err = tx.QueryRow(ctx, `
 			UPDATE posts SET repost_count = repost_count + 1
 			WHERE post_id = $1
@@ -1114,9 +1173,18 @@ func (s *Service) Repost(ctx context.Context, userID, postID uuid.UUID) (int64, 
 		return 0, err
 	}
 
+	var pending []events.NotificationDispatch
+	if created {
+		pending, err = s.enqueueRepostEventsTx(ctx, tx, userID, postID)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
+	s.flushNotifications(pending)
 	return repostCount, nil
 }
 
@@ -1416,13 +1484,13 @@ func clearPostHashtagsTx(ctx context.Context, tx pgx.Tx, postID uuid.UUID) error
 	return err
 }
 
-func (s *Service) syncPostMentionsTx(ctx context.Context, tx pgx.Tx, authorID, postID uuid.UUID, content string) error {
+func (s *Service) syncPostMentionsTx(ctx context.Context, tx pgx.Tx, authorID, postID uuid.UUID, content string) ([]uuid.UUID, error) {
 	if _, err := tx.Exec(ctx, `DELETE FROM post_mentions WHERE post_id = $1`, postID); err != nil {
-		return err
+		return nil, err
 	}
 	usernames := ExtractMentions(content)
 	if len(usernames) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	rows, err := tx.Query(ctx, `
@@ -1438,20 +1506,20 @@ func (s *Service) syncPostMentionsTx(ctx context.Context, tx pgx.Tx, authorID, p
 		  )
 	`, usernames, authorID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var mentionedIDs []uuid.UUID
 	for rows.Next() {
 		var uid uuid.UUID
 		if scanErr := rows.Scan(&uid); scanErr != nil {
 			rows.Close()
-			return scanErr
+			return nil, scanErr
 		}
 		mentionedIDs = append(mentionedIDs, uid)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	for _, uid := range mentionedIDs {
@@ -1460,8 +1528,299 @@ func (s *Service) syncPostMentionsTx(ctx context.Context, tx pgx.Tx, authorID, p
 			VALUES ($1, $2)
 			ON CONFLICT DO NOTHING
 		`, postID, uid); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return mentionedIDs, nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanPostBase(row rowScanner, p *Post) error {
+	var extRaw []byte
+	if err := row.Scan(
+		&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID, &extRaw,
+		&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt,
+	); err != nil {
+		return err
+	}
+	p.ExternalRef = decodeExternalRef(extRaw)
 	return nil
+}
+
+func decodeExternalRef(raw []byte) *ExternalRef {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var ref ExternalRef
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		return nil
+	}
+	if strings.TrimSpace(ref.SourceApp) == "" || strings.TrimSpace(ref.SourceURL) == "" {
+		return nil
+	}
+	return &ref
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
+
+func validateExternalRef(in *ExternalRef) (*ExternalRef, error) {
+	if in == nil {
+		return nil, nil
+	}
+	app := strings.ToLower(strings.TrimSpace(in.SourceApp))
+	if app != "nomio" {
+		return nil, fmt.Errorf("%w: unsupported source_app", ErrInvalidInput)
+	}
+	contentID := strings.TrimSpace(in.SourceContentID)
+	if contentID == "" {
+		return nil, fmt.Errorf("%w: source_content_id is required", ErrInvalidInput)
+	}
+	rawURL := strings.TrimSpace(in.SourceURL)
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, fmt.Errorf("%w: source_url must be a valid http(s) URL", ErrInvalidInput)
+	}
+	return &ExternalRef{
+		SourceApp:       app,
+		SourceContentID: contentID,
+		SourceURL:       rawURL,
+		Title:           truncateRunes(in.Title, 200),
+		Excerpt:         truncateRunes(in.Excerpt, 300),
+	}, nil
+}
+
+func loadActorNameTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID) string {
+	var name string
+	_ = tx.QueryRow(ctx, `
+		SELECT COALESCE(NULLIF(BTRIM(display_name), ''), username)
+		FROM users WHERE user_id = $1
+	`, userID).Scan(&name)
+	return strings.TrimSpace(name)
+}
+
+func (s *Service) queueNotificationTx(ctx context.Context, tx pgx.Tx, req events.NotificationDispatch) (*events.NotificationDispatch, error) {
+	if s.pub == nil || len(req.RecipientUserIDs) == 0 {
+		return nil, nil
+	}
+	queued, err := s.pub.EnqueueNotification(ctx, tx, req)
+	if err != nil {
+		return nil, err
+	}
+	if queued {
+		return nil, nil
+	}
+	return &req, nil
+}
+
+func (s *Service) flushNotifications(pending []events.NotificationDispatch) {
+	if s.pub == nil {
+		return
+	}
+	s.pub.Notify()
+	for _, req := range pending {
+		s.pub.DispatchNotificationHTTP(req)
+	}
+}
+
+func (s *Service) enqueueCreateEventsTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	authorID, postID uuid.UUID,
+	vis, content string,
+	in CreateInput,
+	mentionedIDs []uuid.UUID,
+) ([]events.NotificationDispatch, error) {
+	if s.pub == nil {
+		return nil, nil
+	}
+
+	if err := s.pub.Enqueue(ctx, tx, events.SubjectPostCreated, map[string]any{
+		"post_id":          postID,
+		"author_id":        authorID,
+		"visibility":       vis,
+		"reply_to_post_id": in.ReplyToPostID,
+		"quote_post_id":    in.QuotePostID,
+	}); err != nil {
+		return nil, err
+	}
+
+	actorName := loadActorNameTx(ctx, tx, authorID)
+	excerpt := events.TruncateExcerpt(content, 80)
+	deepLink := "/post/" + postID.String()
+	var pending []events.NotificationDispatch
+	var skipMention uuid.UUID
+
+	if in.ReplyToPostID != nil {
+		var parentAuthor uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			SELECT author_id FROM posts WHERE post_id = $1
+		`, *in.ReplyToPostID).Scan(&parentAuthor); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if parentAuthor != uuid.Nil && parentAuthor != authorID {
+			note, err := s.queueNotificationTx(ctx, tx, events.NotificationDispatch{
+				NotificationType: "social.reply",
+				RecipientUserIDs: []uuid.UUID{parentAuthor},
+				ActorID:          &authorID,
+				Target:           &events.NotificationTarget{Type: "post", ID: postID.String()},
+				Title:            events.FormatTitle(actorName, "ᠬᠠᠷᠢᠭᠤᠯᠪᠠ"),
+				Body:             excerpt,
+				DeepLink:         deepLink,
+				DedupKey:         "zuno:reply:" + postID.String(),
+				Priority:         "high",
+			})
+			if err != nil {
+				return nil, err
+			}
+			if note != nil {
+				pending = append(pending, *note)
+			}
+			skipMention = parentAuthor
+		}
+	}
+
+	if in.QuotePostID != nil {
+		var quoteAuthor uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			SELECT author_id FROM posts WHERE post_id = $1
+		`, *in.QuotePostID).Scan(&quoteAuthor); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if quoteAuthor != uuid.Nil && quoteAuthor != authorID {
+			note, err := s.queueNotificationTx(ctx, tx, events.NotificationDispatch{
+				NotificationType: "social.repost",
+				RecipientUserIDs: []uuid.UUID{quoteAuthor},
+				ActorID:          &authorID,
+				Target:           &events.NotificationTarget{Type: "post", ID: postID.String()},
+				Title:            events.FormatTitle(actorName, "ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠪᠠ"),
+				Body:             excerpt,
+				DeepLink:         deepLink,
+				DedupKey:         "zuno:quote:" + postID.String(),
+			})
+			if err != nil {
+				return nil, err
+			}
+			if note != nil {
+				pending = append(pending, *note)
+			}
+		}
+	}
+
+	recipients := make([]uuid.UUID, 0, len(mentionedIDs))
+	for _, uid := range mentionedIDs {
+		if uid == authorID || uid == skipMention {
+			continue
+		}
+		recipients = append(recipients, uid)
+	}
+	if len(recipients) > 0 {
+		if err := s.pub.Enqueue(ctx, tx, events.SubjectSocialMentioned, map[string]any{
+			"post_id":             postID,
+			"author_id":           authorID,
+			"mentioned_user_ids":  recipients,
+		}); err != nil {
+			return nil, err
+		}
+		note, err := s.queueNotificationTx(ctx, tx, events.NotificationDispatch{
+			NotificationType: "social.mention",
+			RecipientUserIDs: recipients,
+			ActorID:          &authorID,
+			Target:           &events.NotificationTarget{Type: "post", ID: postID.String()},
+			Title:            events.FormatTitle(actorName, "ᠴᠢᠮᠠᠢ ᠳᠤᠷᠠᠳᠪᠠ"),
+			Body:             excerpt,
+			DeepLink:         deepLink,
+			DedupKey:         "zuno:mention:" + postID.String(),
+			Priority:         "high",
+		})
+		if err != nil {
+			return nil, err
+		}
+		if note != nil {
+			pending = append(pending, *note)
+		}
+	}
+
+	return pending, nil
+}
+
+func (s *Service) enqueueLikeEventsTx(ctx context.Context, tx pgx.Tx, userID, postID uuid.UUID) ([]events.NotificationDispatch, error) {
+	if s.pub == nil {
+		return nil, nil
+	}
+	var postAuthor uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT author_id FROM posts WHERE post_id = $1`, postID).Scan(&postAuthor); err != nil {
+		return nil, err
+	}
+	if postAuthor == userID {
+		return nil, nil
+	}
+	if err := s.pub.Enqueue(ctx, tx, events.SubjectSocialLiked, map[string]any{
+		"post_id":   postID,
+		"user_id":   userID,
+		"author_id": postAuthor,
+	}); err != nil {
+		return nil, err
+	}
+	note, err := s.queueNotificationTx(ctx, tx, events.NotificationDispatch{
+		NotificationType: "social.like",
+		RecipientUserIDs: []uuid.UUID{postAuthor},
+		ActorID:          &userID,
+		Target:           &events.NotificationTarget{Type: "post", ID: postID.String()},
+		Title:            events.FormatTitle(loadActorNameTx(ctx, tx, userID), "ᠲᠠᠭᠠᠯᠠᠪᠠ"),
+		DeepLink:         "/post/" + postID.String(),
+		DedupKey:         fmt.Sprintf("zuno:like:%s:%s", postID, userID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if note != nil {
+		return []events.NotificationDispatch{*note}, nil
+	}
+	return nil, nil
+}
+
+func (s *Service) enqueueRepostEventsTx(ctx context.Context, tx pgx.Tx, userID, postID uuid.UUID) ([]events.NotificationDispatch, error) {
+	if s.pub == nil {
+		return nil, nil
+	}
+	var postAuthor uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT author_id FROM posts WHERE post_id = $1`, postID).Scan(&postAuthor); err != nil {
+		return nil, err
+	}
+	if postAuthor == userID {
+		return nil, nil
+	}
+	if err := s.pub.Enqueue(ctx, tx, events.SubjectSocialReposted, map[string]any{
+		"post_id":   postID,
+		"user_id":   userID,
+		"author_id": postAuthor,
+	}); err != nil {
+		return nil, err
+	}
+	note, err := s.queueNotificationTx(ctx, tx, events.NotificationDispatch{
+		NotificationType: "social.repost",
+		RecipientUserIDs: []uuid.UUID{postAuthor},
+		ActorID:          &userID,
+		Target:           &events.NotificationTarget{Type: "post", ID: postID.String()},
+		Title:            events.FormatTitle(loadActorNameTx(ctx, tx, userID), "ᠳᠠᠮᠵᠢᠭᠤᠯᠪᠠ"),
+		DeepLink:         "/post/" + postID.String(),
+		DedupKey:         fmt.Sprintf("zuno:repost:%s:%s", postID, userID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if note != nil {
+		return []events.NotificationDispatch{*note}, nil
+	}
+	return nil, nil
 }

@@ -2,16 +2,25 @@
 import { computed } from 'vue';
 import type { UserProfile } from '../api/zuno';
 
-export type NavTab = 'explore' | 'following' | 'search' | 'hashtag' | 'profile' | 'post';
+export type NavTab =
+  | 'explore'
+  | 'following'
+  | 'search'
+  | 'hashtag'
+  | 'profile'
+  | 'post'
+  | 'messages';
 
 const props = defineProps<{
   activeTab: NavTab;
   user: UserProfile | null;
+  unreadCount?: number;
 }>();
 
 const emit = defineEmits<{
-  navigate: [tab: 'explore' | 'following' | 'search' | 'profile'];
+  navigate: [tab: 'explore' | 'following' | 'search' | 'profile' | 'messages'];
   compose: [];
+  openNotifications: [];
   openBlocks: [];
   login: [];
   logout: [];
@@ -20,6 +29,12 @@ const emit = defineEmits<{
 const userInitial = computed(() => {
   const s = (props.user?.display_name || props.user?.username || 'Z').trim();
   return Array.from(s)[0]?.toUpperCase() || 'Z';
+});
+
+const unreadLabel = computed(() => {
+  const n = props.unreadCount ?? 0;
+  if (n <= 0) return '';
+  return n > 99 ? '99+' : String(n);
 });
 </script>
 
@@ -38,19 +53,6 @@ const userInitial = computed(() => {
       <button
         type="button"
         class="zuno-rail-btn"
-        :class="{ active: activeTab === 'explore' }"
-        title="ᠨᠡᠭᠡᠭᠡᠬᠦ (Explore)"
-        @click="emit('navigate', 'explore')"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10" />
-          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-        </svg>
-      </button>
-
-      <button
-        type="button"
-        class="zuno-rail-btn"
         :class="{ active: activeTab === 'following' }"
         title="ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ (Following)"
         @click="user ? emit('navigate', 'following') : emit('login')"
@@ -64,13 +66,38 @@ const userInitial = computed(() => {
       <button
         type="button"
         class="zuno-rail-btn"
-        :class="{ active: activeTab === 'search' }"
-        title="ᠬᠠᠢᠯᠲᠠ (Search)"
-        @click="emit('navigate', 'search')"
+        :class="{ active: activeTab === 'explore' }"
+        title="ᠨᠡᠭᠡᠭᠡᠬᠦ (Explore)"
+        @click="emit('navigate', 'explore')"
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="11" cy="11" r="7" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          <circle cx="12" cy="12" r="10" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-rail-btn"
+        title="ᠮᠡᠳᠡᠭᠳᠡᠯ (Notifications)"
+        @click="user ? emit('openNotifications') : emit('login')"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+        </svg>
+        <span v-if="unreadLabel" class="zuno-rail-badge">{{ unreadLabel }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-rail-btn"
+        :class="{ active: activeTab === 'messages' }"
+        title="ᠵᠤᠷᠪᠤᠰ (Messages)"
+        @click="user ? emit('navigate', 'messages') : emit('login')"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
       </button>
 
@@ -84,6 +111,19 @@ const userInitial = computed(() => {
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
           <circle cx="12" cy="7" r="4" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-rail-btn"
+        :class="{ active: activeTab === 'search' }"
+        title="ᠬᠠᠢᠯᠲᠠ (Search)"
+        @click="emit('navigate', 'search')"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
         </svg>
       </button>
 

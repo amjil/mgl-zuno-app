@@ -30,6 +30,7 @@ const emit = defineEmits<{
   reply: [post: PostItem];
   report: [post: PostItem];
   deletePost: [post: PostItem];
+  share: [post: PostItem];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
 
@@ -254,6 +255,7 @@ onBeforeUnmount(cancelPending);
       @reply="emit('reply', $event)"
       @report="emit('report', $event)"
       @delete="emit('deletePost', $event)"
+      @share="emit('share', $event)"
       @open-lightbox="emit('openLightbox', $event)"
     />
   </template>

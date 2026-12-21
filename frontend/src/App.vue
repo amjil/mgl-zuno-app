@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useAuth } from './composables/useAuth';
+import { useNotifications } from './composables/useNotifications';
+import type { NotificationItem } from './api/notifications';
 import {
   ZunoApiClient,
   type BlockedUser,
@@ -21,6 +23,8 @@ import EditProfileSheet from './components/EditProfileSheet.vue';
 import SearchView from './components/SearchView.vue';
 import ReportSheet from './components/ReportSheet.vue';
 import BlocksSheet from './components/BlocksSheet.vue';
+import MessagesView from './components/MessagesView.vue';
+import NotificationDrawer from './components/NotificationDrawer.vue';
 
 const auth = useAuth();
 const api = new ZunoApiClient(auth.getOptionalAccessToken);
@@ -98,6 +102,13 @@ function showToast(text: string, kind: 'info' | 'error' = 'info'): void {
   }, 3600);
 }
 
+const notif = useNotifications({
+  user: auth.user,
+  getAccessToken: auth.getOptionalAccessToken,
+  onIncoming: (title, body) => showToast(body ? `${title} — ${body}` : title),
+});
+const messagePeerUserId = ref('');
+
 function showError(err: unknown): void {
   showToast(err instanceof Error ? err.message : String(err), 'error');
 }
@@ -108,6 +119,7 @@ const headerTitle = computed(() => {
   if (activeView.value === 'search') return 'ᠬᠠᠢᠯᠲᠠ';
   if (activeView.value === 'hashtag') return `#${activeHashtagMeta.value?.name || activeHashtagName.value}`;
   if (activeView.value === 'post') return 'ᠨᠡᠢᠲᠡᠯᠡᠯ';
+  if (activeView.value === 'messages') return 'ᠵᠤᠷᠪᠤᠰ';
   return profileData.value?.display_name || profileData.value?.username || 'ᠨᠢᠭᠤᠷ';
 });
 
@@ -302,7 +314,7 @@ async function loadMoreHashtagPosts(): Promise<void> {
   }
 }
 
-function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile'): void {
+function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile' | 'messages'): void {
   if (tab === 'explore') {
     pushPath('/explore');
     void Promise.all([loadFeed('explore', true), refreshTrending()]);
@@ -323,6 +335,60 @@ function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile'): vo
       return;
     }
     void openProfile(auth.user.value.username, true);
+  } else if (tab === 'messages') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    activeView.value = 'messages';
+    pushPath('/messages');
+  }
+}
+
+async function openMessages(peerUserId = ''): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  messagePeerUserId.value = peerUserId;
+  activeView.value = 'messages';
+  pushPath('/messages');
+}
+
+async function handleSharePost(post: PostItem): Promise<void> {
+  const url = `https://zuno.amjil.net/post/${post.post_id}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Link copied');
+  } catch {
+    showToast(url);
+  }
+}
+
+function openNotifications(): void {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  void notif.openDrawer();
+}
+
+async function handleOpenNotification(item: NotificationItem): Promise<void> {
+  await notif.markItemRead(item);
+  notif.drawerOpen.value = false;
+  const link = (item.deep_link || '').trim();
+  const postMatch = link.match(/\/post\/([0-9a-fA-F-]{36})/);
+  if (postMatch) {
+    await openPostDetail(postMatch[1]);
+    return;
+  }
+  const userMatch = link.match(/\/u\/([^/?#]+)/);
+  if (userMatch) {
+    await openProfile(decodeURIComponent(userMatch[1]));
+    return;
+  }
+  if (/^https?:\/\//i.test(link) || /^zuno:\/\//i.test(link)) {
+    window.open(link, '_blank', 'noopener,noreferrer');
   }
 }
 
@@ -665,6 +731,14 @@ async function routeFromLocation(): Promise<void> {
     await refreshTrending();
     return;
   }
+  if (path === '/messages') {
+    if (!auth.user.value) {
+      auth.login();
+      return;
+    }
+    activeView.value = 'messages';
+    return;
+  }
   if (path === '/home' && auth.user.value) {
     await loadFeed('following', true);
     return;
@@ -686,7 +760,8 @@ function onGlobalKeydown(e: KeyboardEvent): void {
     return;
   }
   if (e.key !== 'Escape') return;
-  if (deleteCandidate.value && !deleteBusy.value) deleteCandidate.value = null;
+  if (notif.drawerOpen.value) notif.drawerOpen.value = false;
+  else if (deleteCandidate.value && !deleteBusy.value) deleteCandidate.value = null;
   else if (composeOpen.value) closeCompose();
   else if (editProfileOpen.value) editProfileOpen.value = false;
   else if (reportTarget.value) reportTarget.value = null;
@@ -719,8 +794,10 @@ onBeforeUnmount(() => {
     <NavRail
       :active-tab="activeView"
       :user="auth.user.value"
+      :unread-count="notif.totalUnread.value"
       @navigate="handleNavigate"
       @compose="openCompose()"
+      @open-notifications="openNotifications"
       @open-blocks="openBlocksSheet"
       @login="auth.login"
       @logout="handleLogout"
@@ -826,6 +903,7 @@ onBeforeUnmount(() => {
             @reply="openCompose({ replyTo: $event })"
             @report="openReport('post', $event.post_id, '@' + $event.author.username)"
             @delete="deleteCandidate = $event"
+            @share="handleSharePost"
             @open-lightbox="lightbox = $event"
           />
 
@@ -859,6 +937,7 @@ onBeforeUnmount(() => {
           @reply="openCompose({ replyTo: $event })"
           @report="openReport('post', $event.post_id, '@' + $event.author.username)"
           @delete-post="deleteCandidate = $event"
+          @share="handleSharePost"
           @open-lightbox="lightbox = $event"
         />
 
@@ -889,6 +968,7 @@ onBeforeUnmount(() => {
             @reply="openCompose({ replyTo: $event })"
             @report="openReport('post', $event.post_id, '@' + $event.author.username)"
             @delete="deleteCandidate = $event"
+            @share="handleSharePost"
             @open-lightbox="lightbox = $event"
           />
 
@@ -923,6 +1003,7 @@ onBeforeUnmount(() => {
               @reply="openCompose({ replyTo: $event })"
               @report="openReport('post', $event.post_id, '@' + $event.author.username)"
               @delete="deleteCandidate = $event"
+              @share="handleSharePost"
               @open-lightbox="lightbox = $event"
             />
 
@@ -958,6 +1039,7 @@ onBeforeUnmount(() => {
               @reply="openCompose({ replyTo: $event })"
               @report="openReport('post', $event.post_id, '@' + $event.author.username)"
               @delete="deleteCandidate = $event"
+              @share="handleSharePost"
               @open-lightbox="lightbox = $event"
             />
 
@@ -991,6 +1073,8 @@ onBeforeUnmount(() => {
           @open-blocks="openBlocksSheet"
           @report-user="profileData && openReport('user', profileData.user_id, '@' + profileData.username)"
           @edit-profile="editProfileOpen = true"
+          @message-user="profileData && openMessages(profileData.user_id)"
+          @share-post="handleSharePost"
           @open-profile="openProfile($event)"
           @open-post="openPostDetail($event)"
           @open-post-by-id="openPostDetail($event)"
@@ -1003,6 +1087,17 @@ onBeforeUnmount(() => {
           @delete-post="deleteCandidate = $event"
           @load-more="loadProfileTab(profileTab, false)"
           @open-lightbox="lightbox = $event"
+        />
+
+        <MessagesView
+          v-else-if="activeView === 'messages' && auth.user.value"
+          :api="api"
+          :current-user="auth.user.value"
+          :get-optional-token="auth.getOptionalAccessToken"
+          :initial-peer-user-id="messagePeerUserId"
+          @open-post-by-id="openPostDetail($event)"
+          @open-profile="openProfile($event)"
+          @error="showError"
         />
       </div>
     </main>
@@ -1034,6 +1129,29 @@ onBeforeUnmount(() => {
       :target-label="reportTarget.label"
       :submit-report="handleSubmitReport"
       @close="reportTarget = null"
+    />
+
+    <NotificationDrawer
+      v-if="notif.drawerOpen.value"
+      :mode="notif.mode.value"
+      :items="notif.items.value"
+      :app-filter="notif.appFilter.value"
+      :total-unread="notif.totalUnread.value"
+      :loading="notif.loading.value"
+      :loading-more="notif.loadingMore.value"
+      :has-more="Boolean(notif.nextCursor.value)"
+      :prefs-loading="notif.prefsLoading.value"
+      :saving-key="notif.savingKey.value"
+      :mandatory-types="notif.mandatoryTypes.value"
+      :resolve-pref="notif.resolvePref"
+      @close="notif.drawerOpen.value = false"
+      @set-mode="(m) => { notif.mode.value = m; m === 'preferences' ? notif.loadPreferences() : notif.loadInbox(true); }"
+      @select-app="(id) => { notif.appFilter.value = id; }"
+      @open-item="handleOpenNotification"
+      @delete-item="notif.deleteItem"
+      @mark-all-read="notif.markAllRead"
+      @load-more="notif.loadInbox(false)"
+      @toggle-pref="(p) => notif.togglePref(p.notifType, p.field)"
     />
 
     <BlocksSheet

@@ -65,7 +65,7 @@ func (s *Service) ListHashtagPosts(ctx context.Context, viewerID *uuid.UUID, raw
 	args := []any{norm, viewerUUID}
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM hashtags h
 		JOIN post_hashtags ph ON ph.hashtag_id = h.hashtag_id
@@ -194,7 +194,7 @@ func (s *Service) SearchPosts(ctx context.Context, viewerID *uuid.UUID, rawQuery
 
 	var sb strings.Builder
 	sb.WriteString(`
-		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id,
+		SELECT p.post_id, p.author_id, p.content, p.visibility, p.reply_to_post_id, p.quote_post_id, p.external_ref,
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
@@ -252,10 +252,7 @@ func (s *Service) SearchPosts(ctx context.Context, viewerID *uuid.UUID, rawQuery
 	posts := make([]Post, 0, limit+1)
 	for rows.Next() {
 		var p Post
-		if scanErr := rows.Scan(
-			&p.PostID, &p.AuthorID, &p.Content, &p.Visibility, &p.ReplyToPostID, &p.QuotePostID,
-			&p.ReplyCount, &p.LikeCount, &p.RepostCount, &p.CreatedAt, &p.UpdatedAt,
-		); scanErr != nil {
+		if scanErr := scanPostBase(rows, &p); scanErr != nil {
 			rows.Close()
 			return nil, scanErr
 		}

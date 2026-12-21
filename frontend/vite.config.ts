@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
     plugins: [vue()],
     resolve: {
       alias: {
+        '@mgl-messaging': path.resolve(__dirname, '../../mgl-messaging/src/sdk/messaging'),
         vue: path.resolve(__dirname, 'node_modules/vue'),
         '@': path.resolve(__dirname, 'src'),
       },

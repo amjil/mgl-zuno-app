@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"mgl-zuno-app/internal/auth"
+	"mgl-zuno-app/internal/messagingauthz"
 	"mgl-zuno-app/internal/post"
 	"mgl-zuno-app/internal/social"
 	"mgl-zuno-app/internal/user"
@@ -30,6 +31,7 @@ type Server struct {
 	userSvc   *user.Service
 	socialSvc *social.Service
 	postSvc   *post.Service
+	msgAuthz  *messagingauthz.Service
 }
 
 func NewRouter(
@@ -39,6 +41,7 @@ func NewRouter(
 	userSvc *user.Service,
 	socialSvc *social.Service,
 	postSvc *post.Service,
+	msgAuthz *messagingauthz.Service,
 	allowedOrigins []string,
 ) http.Handler {
 	s := &Server{
@@ -48,6 +51,7 @@ func NewRouter(
 		userSvc:   userSvc,
 		socialSvc: socialSvc,
 		postSvc:   postSvc,
+		msgAuthz:  msgAuthz,
 	}
 
 	readLimiter := NewRateLimiter(30, 60)
@@ -101,6 +105,7 @@ func NewRouter(
 			r.With(writeLimiter.Middleware).Post("/reports", s.handleCreateReport)
 
 			r.With(readLimiter.Middleware).Get("/feeds/following", s.handleFollowingFeed)
+			r.With(readLimiter.Middleware).Post("/messages/authz", s.handleMintMessagingAuthz)
 		})
 
 		// Public-readable endpoints (OptionalAuth enriches viewer state & filters blocks)
@@ -150,6 +155,34 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeData(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+func (s *Server) handleMintMessagingAuthz(w http.ResponseWriter, r *http.Request) {
+	if s.msgAuthz == nil || !s.msgAuthz.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "MESSAGING_DISABLED", "direct messaging is not configured")
+		return
+	}
+	uid, _ := auth.UserIDFromContext(r.Context())
+	var req messagingauthz.MintInput
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	res, err := s.msgAuthz.Mint(r.Context(), uid, req)
+	if err != nil {
+		switch {
+		case errors.Is(err, messagingauthz.ErrInvalidInput):
+			writeError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+		case errors.Is(err, messagingauthz.ErrForbidden):
+			writeError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		case errors.Is(err, messagingauthz.ErrNotFound):
+			writeError(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to issue messaging authz")
+		}
+		return
+	}
+	writeData(w, http.StatusOK, res)
 }
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {

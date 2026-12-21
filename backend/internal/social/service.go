@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"mgl-zuno-app/internal/events"
 	"mgl-zuno-app/internal/storageclient"
 )
 
@@ -59,10 +61,11 @@ type Service struct {
 	db          *pgxpool.Pool
 	storage     storageclient.Client
 	invalidator TokenInvalidator
+	pub         *events.Publisher
 }
 
-func NewService(db *pgxpool.Pool, storage storageclient.Client, invalidator TokenInvalidator) *Service {
-	return &Service{db: db, storage: storage, invalidator: invalidator}
+func NewService(db *pgxpool.Pool, storage storageclient.Client, invalidator TokenInvalidator, pub *events.Publisher) *Service {
+	return &Service{db: db, storage: storage, invalidator: invalidator, pub: pub}
 }
 
 // Follow creates a unidirectional follow relationship idempotently and updates counters atomically.
@@ -112,14 +115,50 @@ func (s *Service) Follow(ctx context.Context, followerID, followingID uuid.UUID)
 	}
 	created := tag.RowsAffected() > 0
 
+	var pending *events.NotificationDispatch
 	if created {
 		if err := updateFollowCountersTx(ctx, tx, followerID, followingID, 1); err != nil {
 			return false, err
+		}
+		if s.pub != nil {
+			if err := s.pub.Enqueue(ctx, tx, events.SubjectSocialFollowed, map[string]any{
+				"follower_id":  followerID,
+				"following_id": followingID,
+			}); err != nil {
+				return false, err
+			}
+			var actorName, actorUsername string
+			_ = tx.QueryRow(ctx, `
+				SELECT COALESCE(NULLIF(BTRIM(display_name), ''), username), username
+				FROM users WHERE user_id = $1
+			`, followerID).Scan(&actorName, &actorUsername)
+			req := events.NotificationDispatch{
+				NotificationType: "social.follow",
+				RecipientUserIDs: []uuid.UUID{followingID},
+				ActorID:          &followerID,
+				Target:           &events.NotificationTarget{Type: "user", ID: followerID.String()},
+				Title:            events.FormatTitle(strings.TrimSpace(actorName), "ᠴᠢᠮᠠᠢ ᠳᠠᠭᠠᠪᠠ"),
+				DeepLink:         "/u/" + actorUsername,
+				DedupKey:         fmt.Sprintf("zuno:follow:%s:%s", followerID, followingID),
+			}
+			queued, err := s.pub.EnqueueNotification(ctx, tx, req)
+			if err != nil {
+				return false, err
+			}
+			if !queued {
+				pending = &req
+			}
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
+	}
+	if s.pub != nil {
+		s.pub.Notify()
+		if pending != nil {
+			s.pub.DispatchNotificationHTTP(*pending)
+		}
 	}
 	return created, nil
 }
@@ -149,10 +188,21 @@ func (s *Service) Unfollow(ctx context.Context, followerID, followingID uuid.UUI
 		if err := updateFollowCountersTx(ctx, tx, followerID, followingID, -1); err != nil {
 			return false, err
 		}
+		if s.pub != nil {
+			if err := s.pub.Enqueue(ctx, tx, events.SubjectSocialUnfollowed, map[string]any{
+				"follower_id":  followerID,
+				"following_id": followingID,
+			}); err != nil {
+				return false, err
+			}
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
+	}
+	if s.pub != nil {
+		s.pub.Notify()
 	}
 	return removed, nil
 }

@@ -10,11 +10,16 @@ import (
 	"syscall"
 	"time"
 
+	busclient "github.com/amjil/mgl-event-bus/pkg/client"
+	busconfig "github.com/amjil/mgl-event-bus/pkg/config"
+	busoutbox "github.com/amjil/mgl-event-bus/pkg/outbox"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"mgl-zuno-app/internal/auth"
 	"mgl-zuno-app/internal/config"
+	"mgl-zuno-app/internal/events"
 	"mgl-zuno-app/internal/httpapi"
+	"mgl-zuno-app/internal/messagingauthz"
 	"mgl-zuno-app/internal/post"
 	"mgl-zuno-app/internal/social"
 	"mgl-zuno-app/internal/storageclient"
@@ -80,18 +85,66 @@ func main() {
 		})
 	}
 
-	userSvc := user.NewService(pool, storageCli)
-	socialSvc := social.NewService(pool, storageCli, verifier)
-	postSvc := post.NewService(pool, storageCli)
+	var (
+		bus          *busclient.Client
+		outboxStore  *busoutbox.Store
+		outboxWorker *busoutbox.Worker
+		wg           sync.WaitGroup
+	)
+	if cfg.EventBusEnabled {
+		bus, err = busclient.Connect(busconfig.Config{
+			ServiceName: events.ServiceName,
+			URL:         cfg.EventBusEndpoint,
+			Username:    cfg.EventBusUser,
+			Password:    cfg.EventBusPassword,
+			Token:       cfg.EventBusToken,
+			TLSCAFile:   cfg.EventBusTLSCA,
+			Logger:      logger,
+		})
+		if err != nil {
+			logger.Error("connect mgl-event-bus failed", "error", err)
+			os.Exit(1)
+		}
 
-	var wg sync.WaitGroup
+		outboxStore = busoutbox.NewStore(pool)
+		outboxWorker, err = busoutbox.NewWorker(pool, bus, busoutbox.WorkerConfig{
+			ServiceName: events.ServiceName,
+			Logger:      logger,
+		})
+		if err != nil {
+			logger.Error("init outbox worker failed", "error", err)
+			os.Exit(1)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = outboxWorker.Run(ctx)
+		}()
+
+		if err := events.RegisterConsumers(ctx, bus, pool, verifier, logger); err != nil {
+			logger.Error("register event consumers failed", "error", err)
+			os.Exit(1)
+		}
+	}
+
+	var notifier events.Notifier
+	if outboxWorker != nil {
+		notifier = outboxWorker
+	}
+	eventPub := events.NewPublisher(outboxStore, notifier, cfg.NotificationEndpoint, cfg.NotificationServiceToken, logger)
+	msgAuthz := messagingauthz.NewService(pool, cfg.MessagingAuthzSecret, cfg.MessagingAuthzTTL)
+
+	userSvc := user.NewService(pool, storageCli)
+	socialSvc := social.NewService(pool, storageCli, verifier, eventPub)
+	postSvc := post.NewService(pool, storageCli, eventPub)
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		oauthH.RunCleanup(ctx, 6*time.Hour, logger)
 	}()
 
-	router := httpapi.NewRouter(pool, oauthH, verifier, userSvc, socialSvc, postSvc, cfg.AllowedOrigins)
+	router := httpapi.NewRouter(pool, oauthH, verifier, userSvc, socialSvc, postSvc, msgAuthz, cfg.AllowedOrigins)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           router,
@@ -112,4 +165,7 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	wg.Wait()
+	if bus != nil {
+		_ = bus.Close(shutdownCtx)
+	}
 }

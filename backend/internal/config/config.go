@@ -45,6 +45,10 @@ type Config struct {
 	EventBusTLSCA            string
 	NotificationEndpoint     string
 	NotificationServiceToken string
+
+	// mgl-messaging DM authorization (HS256 X-App-Authz)
+	MessagingAuthzSecret string
+	MessagingAuthzTTL    time.Duration
 }
 
 func Load() (Config, error) {
@@ -83,6 +87,8 @@ func Load() (Config, error) {
 		EventBusTLSCA:            strings.TrimSpace(os.Getenv("MGL_EVENT_BUS_TLS_CA")),
 		NotificationEndpoint:     strings.TrimRight(strings.TrimSpace(os.Getenv("MGL_NOTIFICATION_ENDPOINT")), "/"),
 		NotificationServiceToken: strings.TrimSpace(os.Getenv("MGL_NOTIFICATION_SERVICE_TOKEN")),
+		MessagingAuthzSecret:     strings.TrimSpace(os.Getenv("MGL_MESSAGING_AUTHZ_SECRET")),
+		MessagingAuthzTTL:        getEnvDuration("MGL_MESSAGING_AUTHZ_TTL", 5*time.Minute),
 	}
 
 	if cfg.DatabaseURL == "" {

@@ -22,6 +22,7 @@ const emit = defineEmits<{
   reply: [post: PostItem];
   report: [post: PostItem];
   delete: [post: PostItem];
+  share: [post: PostItem];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
 
@@ -205,6 +206,24 @@ function openImage(index: number): void {
       <div v-else-if="post.quote_unavailable" class="zuno-quote-unavailable mn-text">
         〈 ᠡᠬᠢ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠪᠠᠢᠬᠤ ᠦᠭᠡᠢ 〉
       </div>
+
+      <a
+        v-if="post.external_ref && /^https?:\/\//i.test(post.external_ref.source_url)"
+        class="zuno-ext-card"
+        :href="post.external_ref.source_url"
+        target="_blank"
+        rel="noopener noreferrer"
+        @click.stop
+      >
+        <span class="zuno-ext-badge">{{ post.external_ref.source_app.toUpperCase() }}</span>
+        <strong v-if="post.external_ref.title" class="zuno-ext-title mn-text">
+          {{ post.external_ref.title }}
+        </strong>
+        <p v-if="post.external_ref.excerpt" class="zuno-ext-excerpt mn-text">
+          {{ post.external_ref.excerpt }}
+        </p>
+        <span class="zuno-ext-open">↗</span>
+      </a>
     </div>
 
     <!-- Right-edge engagement bar -->
@@ -260,6 +279,18 @@ function openImage(index: number): void {
           <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
         </svg>
         <span v-if="post.like_count > 0" class="zuno-act-count">{{ post.like_count }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-act-btn"
+        title="ᠬᠤᠪᠢᠶᠠᠬᠤ (Copy link)"
+        @click="emit('share', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
       </button>
 
       <button

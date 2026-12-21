@@ -24,6 +24,7 @@ const emit = defineEmits<{
   openBlocks: [];
   reportUser: [];
   editProfile: [];
+  messageUser: [];
   openProfile: [username: string];
   openPost: [post: PostItem];
   openPostById: [postId: string];
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   reply: [post: PostItem];
   reportPost: [post: PostItem];
   deletePost: [post: PostItem];
+  sharePost: [post: PostItem];
   loadMore: [];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
@@ -79,6 +81,15 @@ function isMongolian(text: string): boolean {
               @click="emit('toggleFollow')"
             >
               {{ profile.is_following ? 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ' : 'ᠳᠠᠭᠠᠬᠤ' }}
+            </button>
+
+            <button
+              v-if="!profile.is_blocked"
+              type="button"
+              class="zuno-vbtn mn-text"
+              @click="emit('messageUser')"
+            >
+              ᠵᠤᠷᠪᠤᠰ
             </button>
 
             <button
@@ -211,6 +222,7 @@ function isMongolian(text: string): boolean {
         @reply="emit('reply', $event)"
         @report="emit('reportPost', $event)"
         @delete="emit('deletePost', $event)"
+        @share="emit('sharePost', $event)"
         @open-lightbox="emit('openLightbox', $event)"
       />
     </template>

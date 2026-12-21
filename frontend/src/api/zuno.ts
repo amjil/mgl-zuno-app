@@ -58,6 +58,13 @@ export interface PostItem {
   quote_post?: QuotedPost;
   quote_unavailable?: boolean;
   media: PostMedia[];
+  external_ref?: {
+    source_app: string;
+    source_content_id: string;
+    source_url: string;
+    title?: string;
+    excerpt?: string;
+  };
   reply_count: number;
   like_count: number;
   repost_count: number;
@@ -584,6 +591,19 @@ export class ZunoApiClient {
       body: payload,
       requireAuth: true,
     });
+    return env.data;
+  }
+
+  async mintMessagingAuthz(payload: {
+    action: 'direct.create' | 'direct.send' | 'message.send';
+    target_user_id?: string;
+    conversation_id?: string;
+  }): Promise<{ token: string; expires_at: string }> {
+    const env = await this.requestEnvelope<{ token: string; expires_at: string }>(
+      'POST',
+      '/api/v1/messages/authz',
+      { body: payload, requireAuth: true },
+    );
     return env.data;
   }
 }

@@ -56,6 +56,8 @@ interface ImportMetaEnv {
   readonly VITE_ZUNO_API_URL: string;
   readonly VITE_STORAGE_URL: string;
   readonly VITE_IME_BASE_URL: string;
+  readonly VITE_NOTIFICATION_BASE_URL: string;
+  readonly VITE_MESSAGING_URL: string;
 }
 
 interface ImportMeta {
