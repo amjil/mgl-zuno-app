@@ -55,12 +55,69 @@ export interface PostItem {
   visibility: PostVisibility;
   reply_to_post_id?: string;
   quote_post_id?: string;
+  quote_post?: QuotedPost;
+  quote_unavailable?: boolean;
   media: PostMedia[];
   reply_count: number;
   like_count: number;
   repost_count: number;
   is_liked: boolean;
   is_reposted: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QuotedPost {
+  post_id: string;
+  author_id: string;
+  author: AuthorSummary;
+  content: string;
+  visibility: PostVisibility;
+  media: PostMedia[];
+  created_at: string;
+}
+
+export interface HashtagItem {
+  hashtag_id: string;
+  name: string;
+  normalized_name: string;
+  post_count: number;
+  recent_count?: number;
+  created_at: string;
+}
+
+export interface UserSearchCard {
+  user_id: string;
+  username: string;
+  display_name: string;
+  bio: string;
+  avatar_file_id?: string;
+  avatar_url?: string;
+  follower_count: number;
+  following_count: number;
+  is_following?: boolean;
+  created_at: string;
+}
+
+export interface BlockedUser {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string;
+  blocked_at: string;
+}
+
+export type ReportTargetType = 'post' | 'user' | 'media';
+export type ReportReason = 'spam' | 'harassment' | 'misinformation' | 'illegal' | 'other';
+
+export interface ReportItem {
+  report_id: string;
+  reporter_id: string;
+  target_type: ReportTargetType;
+  target_id: string;
+  reason: ReportReason;
+  description?: string;
+  status: string;
   created_at: string;
   updated_at: string;
 }
@@ -152,6 +209,7 @@ export class ZunoApiClient {
       body?: unknown;
       requireAuth?: boolean;
       idempotencyKey?: string;
+      signal?: AbortSignal;
     },
   ): Promise<Envelope<T>> {
     const token = await this.getOptionalToken();
@@ -168,6 +226,7 @@ export class ZunoApiClient {
       method,
       headers,
       body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: opts?.signal,
     });
 
     if (res.status === 204) {
@@ -366,6 +425,165 @@ export class ZunoApiClient {
       `/api/v1/posts/${encodeURIComponent(postId)}/like`,
       { requireAuth: true },
     );
+    return env.data;
+  }
+
+  // ---- Repost & Quote ----
+
+  async repostPost(postId: string): Promise<{ reposted: boolean; repost_count: number }> {
+    const env = await this.requestEnvelope<{ reposted: boolean; repost_count: number }>(
+      'POST',
+      `/api/v1/posts/${encodeURIComponent(postId)}/repost`,
+      { requireAuth: true },
+    );
+    return env.data;
+  }
+
+  async unrepostPost(postId: string): Promise<{ reposted: boolean; repost_count: number }> {
+    const env = await this.requestEnvelope<{ reposted: boolean; repost_count: number }>(
+      'DELETE',
+      `/api/v1/posts/${encodeURIComponent(postId)}/repost`,
+      { requireAuth: true },
+    );
+    return env.data;
+  }
+
+  async quotePost(postId: string, payload: CreatePostPayload): Promise<PostItem> {
+    const env = await this.requestEnvelope<PostItem>(
+      'POST',
+      `/api/v1/posts/${encodeURIComponent(postId)}/quote`,
+      {
+        body: {
+          content: payload.content,
+          visibility: payload.visibility,
+          media: payload.media ?? [],
+        },
+        requireAuth: true,
+        idempotencyKey: payload.idempotencyKey,
+      },
+    );
+    return env.data;
+  }
+
+  // ---- Hashtags ----
+
+  async getTrendingHashtags(limit = 10): Promise<HashtagItem[]> {
+    const env = await this.requestEnvelope<HashtagItem[]>(
+      'GET',
+      `/api/v1/hashtags/trending?limit=${limit}`,
+    );
+    return env.data ?? [];
+  }
+
+  async getHashtag(name: string): Promise<HashtagItem> {
+    const env = await this.requestEnvelope<HashtagItem>(
+      'GET',
+      `/api/v1/hashtags/${encodeURIComponent(name)}`,
+    );
+    return env.data;
+  }
+
+  async listHashtagPosts(name: string, cursor = '', limit = 20): Promise<PaginatedResult<PostItem>> {
+    const env = await this.requestEnvelope<PostItem[]>(
+      'GET',
+      `/api/v1/hashtags/${encodeURIComponent(name)}/posts${this.buildPageQuery(limit, cursor)}`,
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  // ---- Search (with AbortSignal cancellation) ----
+
+  async searchPosts(
+    q: string,
+    cursor = '',
+    limit = 20,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResult<PostItem>> {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    if (cursor) qs.set('cursor', cursor);
+    const env = await this.requestEnvelope<PostItem[]>(
+      'GET',
+      `/api/v1/search/posts?${qs.toString()}`,
+      { signal },
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  async searchUsers(
+    q: string,
+    cursor = '',
+    limit = 20,
+    signal?: AbortSignal,
+  ): Promise<PaginatedResult<UserSearchCard>> {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    if (cursor) qs.set('cursor', cursor);
+    const env = await this.requestEnvelope<UserSearchCard[]>(
+      'GET',
+      `/api/v1/search/users?${qs.toString()}`,
+      { signal },
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  async searchHashtags(q: string, limit = 20, signal?: AbortSignal): Promise<HashtagItem[]> {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    const env = await this.requestEnvelope<HashtagItem[]>(
+      'GET',
+      `/api/v1/search/hashtags?${qs.toString()}`,
+      { signal },
+    );
+    return env.data ?? [];
+  }
+
+  // ---- Blocks & Reports ----
+
+  async blockUser(identifier: string): Promise<void> {
+    await this.requestEnvelope('POST', `/api/v1/users/${encodeURIComponent(identifier)}/block`, {
+      requireAuth: true,
+    });
+  }
+
+  async unblockUser(identifier: string): Promise<void> {
+    await this.requestEnvelope('DELETE', `/api/v1/users/${encodeURIComponent(identifier)}/block`, {
+      requireAuth: true,
+    });
+  }
+
+  async listBlocks(cursor = '', limit = 20): Promise<PaginatedResult<BlockedUser>> {
+    const env = await this.requestEnvelope<BlockedUser[]>(
+      'GET',
+      `/api/v1/users/me/blocks${this.buildPageQuery(limit, cursor)}`,
+      { requireAuth: true },
+    );
+    return {
+      items: env.data ?? [],
+      nextCursor: env.pagination?.next_cursor ?? '',
+      hasMore: Boolean(env.pagination?.has_more),
+    };
+  }
+
+  async createReport(payload: {
+    target_type: ReportTargetType;
+    target_id: string;
+    reason: ReportReason;
+    description?: string;
+  }): Promise<ReportItem> {
+    const env = await this.requestEnvelope<ReportItem>('POST', '/api/v1/reports', {
+      body: payload,
+      requireAuth: true,
+    });
     return env.data;
   }
 }

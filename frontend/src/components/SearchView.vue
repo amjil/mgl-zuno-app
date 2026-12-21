@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue';
+import type {
+  HashtagItem,
+  PaginatedResult,
+  PostItem,
+  UserSearchCard,
+} from '../api/zuno';
+import VerticalTextInput from './VerticalTextInput.vue';
+import PostCard from './PostCard.vue';
+
+export type SearchTab = 'posts' | 'users' | 'hashtags';
+
+const props = defineProps<{
+  currentUserId?: string;
+  trending: HashtagItem[];
+  searchPosts: (q: string, cursor: string, signal: AbortSignal) => Promise<PaginatedResult<PostItem>>;
+  searchUsers: (q: string, cursor: string, signal: AbortSignal) => Promise<PaginatedResult<UserSearchCard>>;
+  searchHashtags: (q: string, signal: AbortSignal) => Promise<HashtagItem[]>;
+}>();
+
+const emit = defineEmits<{
+  openPost: [post: PostItem];
+  openPostById: [postId: string];
+  openProfile: [username: string];
+  openHashtag: [name: string];
+  toggleLike: [post: PostItem];
+  toggleRepost: [post: PostItem];
+  quote: [post: PostItem];
+  reply: [post: PostItem];
+  report: [post: PostItem];
+  deletePost: [post: PostItem];
+  openLightbox: [payload: { urls: string[]; index: number }];
+}>();
+
+const tab = ref<SearchTab>('posts');
+const query = ref('');
+const loading = ref(false);
+const loadingMore = ref(false);
+const hasSearched = ref(false);
+const error = ref('');
+
+const postHits = ref<PostItem[]>([]);
+const userHits = ref<UserSearchCard[]>([]);
+const tagHits = ref<HashtagItem[]>([]);
+const nextCursor = ref('');
+const hasMore = ref(false);
+
+let debounceTimer = 0;
+let activeController: AbortController | null = null;
+
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
+
+function cancelPending(): void {
+  window.clearTimeout(debounceTimer);
+  activeController?.abort();
+  activeController = null;
+}
+
+async function runSearch(reset = true): Promise<void> {
+  const q = query.value.trim();
+  if (!q) {
+    cancelPending();
+    postHits.value = [];
+    userHits.value = [];
+    tagHits.value = [];
+    nextCursor.value = '';
+    hasMore.value = false;
+    hasSearched.value = false;
+    error.value = '';
+    loading.value = false;
+    loadingMore.value = false;
+    return;
+  }
+
+  if (!reset && (!hasMore.value || loadingMore.value)) return;
+
+  if (reset) {
+    cancelPending();
+    loading.value = true;
+    error.value = '';
+  } else {
+    loadingMore.value = true;
+    error.value = '';
+  }
+
+  const controller = new AbortController();
+  activeController = controller;
+
+  try {
+    const cur = reset ? '' : nextCursor.value;
+    if (tab.value === 'posts') {
+      const res = await props.searchPosts(q, cur, controller.signal);
+      if (controller.signal.aborted) return;
+      postHits.value = reset ? res.items : [...postHits.value, ...res.items];
+      nextCursor.value = res.nextCursor;
+      hasMore.value = res.hasMore;
+    } else if (tab.value === 'users') {
+      const res = await props.searchUsers(q, cur, controller.signal);
+      if (controller.signal.aborted) return;
+      userHits.value = reset ? res.items : [...userHits.value, ...res.items];
+      nextCursor.value = res.nextCursor;
+      hasMore.value = res.hasMore;
+    } else {
+      const items = await props.searchHashtags(q, controller.signal);
+      if (controller.signal.aborted) return;
+      tagHits.value = items;
+      nextCursor.value = '';
+      hasMore.value = false;
+    }
+    hasSearched.value = true;
+  } catch (err) {
+    if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') return;
+    error.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (activeController === controller) {
+      activeController = null;
+      loading.value = false;
+      loadingMore.value = false;
+    }
+  }
+}
+
+function selectTab(next: SearchTab): void {
+  if (tab.value === next) return;
+  tab.value = next;
+  if (query.value.trim()) {
+    void runSearch(true);
+  }
+}
+
+function patchPost(postId: string, updater: (p: PostItem) => PostItem): void {
+  postHits.value = postHits.value.map((p) => (p.post_id === postId ? updater(p) : p));
+}
+
+function removePost(postId: string): void {
+  postHits.value = postHits.value.filter((p) => p.post_id !== postId);
+}
+
+function removeAuthorPosts(authorId: string): void {
+  postHits.value = postHits.value.filter((p) => p.author_id !== authorId);
+  userHits.value = userHits.value.filter((u) => u.user_id !== authorId);
+}
+
+defineExpose({ patchPost, removePost, removeAuthorPosts });
+
+watch(query, () => {
+  window.clearTimeout(debounceTimer);
+  if (!query.value.trim()) {
+    void runSearch(true);
+    return;
+  }
+  debounceTimer = window.setTimeout(() => {
+    void runSearch(true);
+  }, 300);
+});
+
+onBeforeUnmount(cancelPending);
+</script>
+
+<template>
+  <!-- Search input & category tabs panel -->
+  <section class="zuno-search-panel">
+    <div class="zuno-profile-tabs" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        class="zuno-tab-btn mn-text"
+        :class="{ active: tab === 'posts' }"
+        @click="selectTab('posts')"
+      >
+        ᠨᠡᠢᠲᠡᠯᠡᠯ
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="zuno-tab-btn mn-text"
+        :class="{ active: tab === 'users' }"
+        @click="selectTab('users')"
+      >
+        ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="zuno-tab-btn mn-text"
+        :class="{ active: tab === 'hashtags' }"
+        @click="selectTab('hashtags')"
+      >
+        ᠰᠡᠳᠦᠪ
+      </button>
+    </div>
+
+    <div class="zuno-search-input-box">
+      <VerticalTextInput
+        v-model="query"
+        :autofocus="true"
+        placeholder="ᠬᠠᠢᠬᠤ ᠦᠭᠡ…"
+        @submit="runSearch(true)"
+      />
+      <button
+        type="button"
+        class="zuno-vbtn primary mn-text"
+        :disabled="loading || !query.trim()"
+        @click="runSearch(true)"
+      >
+        ᠬᠠᠢᠬᠤ
+      </button>
+    </div>
+  </section>
+
+  <!-- Error / Loading / Empty -->
+  <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>
+
+  <div v-else-if="loading" class="zuno-empty-card mn-text">ᠬᠠᠢᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
+
+  <!-- Default discovery state before typing: Trending Hashtags -->
+  <template v-else-if="!hasSearched">
+    <section v-if="trending.length > 0" class="zuno-trending-card">
+      <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
+      <div class="zuno-trending-list">
+        <button
+          v-for="tag in trending"
+          :key="tag.hashtag_id"
+          type="button"
+          class="zuno-tag-chip"
+          @click="emit('openHashtag', tag.name)"
+        >
+          <span :class="isMongolian(tag.name) ? 'mn-text' : 'is-sideways'">#{{ tag.name }}</span>
+          <span class="zuno-tag-count">{{ tag.post_count }}</span>
+        </button>
+      </div>
+    </section>
+    <div v-else class="zuno-empty-card mn-text">ᠦᠭᠡ ᠪᠢᠴᠢᠵᠦ ᠬᠠᠢᠬᠤ</div>
+  </template>
+
+  <!-- Post search hits -->
+  <template v-else-if="tab === 'posts'">
+    <div v-if="postHits.length === 0" class="zuno-empty-card mn-text">ᠢᠯᠡᠷᠡᠭᠰᠡᠨ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ</div>
+    <PostCard
+      v-for="p in postHits"
+      :key="p.post_id"
+      :post="p"
+      :current-user-id="currentUserId"
+      @open-post="emit('openPost', $event)"
+      @open-post-by-id="emit('openPostById', $event)"
+      @open-profile="emit('openProfile', $event)"
+      @open-hashtag="emit('openHashtag', $event)"
+      @toggle-like="emit('toggleLike', $event)"
+      @toggle-repost="emit('toggleRepost', $event)"
+      @quote="emit('quote', $event)"
+      @reply="emit('reply', $event)"
+      @report="emit('report', $event)"
+      @delete="emit('deletePost', $event)"
+      @open-lightbox="emit('openLightbox', $event)"
+    />
+  </template>
+
+  <!-- User search hits -->
+  <template v-else-if="tab === 'users'">
+    <div v-if="userHits.length === 0" class="zuno-empty-card mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠣᠯᠳᠠᠭᠰᠠᠨ ᠦᠭᠡᠢ</div>
+    <article
+      v-for="u in userHits"
+      :key="u.user_id"
+      class="zuno-user-card"
+      @click="emit('openProfile', u.username)"
+    >
+      <div class="zuno-post-avatar">
+        <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
+        <span v-else>{{ Array.from((u.display_name || u.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+      </div>
+      <div class="zuno-user-card__info">
+        <span
+          class="zuno-post-author"
+          :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'"
+        >
+          {{ u.display_name || u.username }}
+        </span>
+        <span class="zuno-post-handle">@{{ u.username }}</span>
+        <p v-if="u.bio" class="zuno-user-card__bio mn-text">{{ u.bio }}</p>
+      </div>
+    </article>
+  </template>
+
+  <!-- Hashtag search hits -->
+  <template v-else>
+    <div v-if="tagHits.length === 0" class="zuno-empty-card mn-text">ᠰᠡᠳᠦᠪ ᠣᠯᠳᠠᠭᠰᠠᠨ ᠦᠭᠡᠢ</div>
+    <button
+      v-for="tag in tagHits"
+      :key="tag.hashtag_id"
+      type="button"
+      class="zuno-tag-card"
+      @click="emit('openHashtag', tag.name)"
+    >
+      <span class="zuno-tag-card__name" :class="isMongolian(tag.name) ? 'mn-text' : 'is-sideways'">
+        #{{ tag.name }}
+      </span>
+      <span class="zuno-tag-count">{{ tag.post_count }}</span>
+    </button>
+  </template>
+
+  <button
+    v-if="hasMore"
+    type="button"
+    class="zuno-vbtn zuno-load-more mn-text"
+    :disabled="loadingMore"
+    @click="runSearch(false)"
+  >
+    {{ loadingMore ? '…' : 'ᠨᠡᠮᠡᠵᠦ ᠦᠵᠡᠬᠦ' }}
+  </button>
+</template>

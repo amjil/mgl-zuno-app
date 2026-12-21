@@ -12,12 +12,14 @@ interface PendingImage {
 
 const props = defineProps<{
   replyTo?: PostItem | null;
+  quotePost?: PostItem | null;
   getOptionalToken: () => Promise<string | null>;
   submitPost: (payload: {
     content: string;
     visibility: PostVisibility;
     media: Array<{ file_id: string }>;
     replyToPostId?: string;
+    quotePostId?: string;
     idempotencyKey: string;
   }) => Promise<void>;
 }>();
@@ -45,7 +47,10 @@ function makeId(): string {
 
 const charCount = computed(() => Array.from(content.value.trim()).length);
 const canSubmit = computed(
-  () => !busy.value && charCount.value <= 5000 && (charCount.value > 0 || images.value.length > 0),
+  () =>
+    !busy.value &&
+    charCount.value <= 5000 &&
+    (charCount.value > 0 || images.value.length > 0 || Boolean(props.quotePost)),
 );
 
 function onFilesPicked(e: Event): void {
@@ -89,6 +94,7 @@ async function handleSubmit(): Promise<void> {
       visibility: visibility.value,
       media: uploaded,
       replyToPostId: props.replyTo?.post_id,
+      quotePostId: props.quotePost?.post_id,
       idempotencyKey: draftIdempotencyKey,
     });
     draftIdempotencyKey = makeId();
@@ -110,7 +116,7 @@ onBeforeUnmount(() => {
     <section class="zuno-sheet-panel" role="dialog" aria-modal="true">
       <header class="zuno-sheet-title-col">
         <h3 class="zuno-sheet-title mn-text">
-          {{ replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : 'ᠰᠢᠨ᠎ᠡ ᠨᠡᠢᠲᠡᠯᠡᠯ' }}
+          {{ replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠰᠢᠨ᠎ᠡ ᠨᠡᠢᠲᠡᠯᠡᠯ' }}
         </h3>
         <span class="zuno-char-counter" :class="{ 'is-over': charCount > 5000 }">
           {{ charCount }} / 5000
@@ -118,12 +124,13 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="zuno-sheet-fields" data-mn-scroll-x>
-        <!-- Reply parent preview column -->
-        <div v-if="replyTo" class="zuno-reply-context">
+        <!-- Reply / quote parent preview column -->
+        <div v-if="replyTo || quotePost" class="zuno-reply-context">
           <span class="zuno-reply-context__author mn-text">
-            ↳ {{ replyTo.author.display_name || replyTo.author.username }}
+            {{ replyTo ? '↳' : '❝' }}
+            {{ (replyTo || quotePost)!.author.display_name || (replyTo || quotePost)!.author.username }}
           </span>
-          <p class="zuno-reply-context__text mn-text">{{ replyTo.content }}</p>
+          <p class="zuno-reply-context__text mn-text">{{ (replyTo || quotePost)!.content }}</p>
         </div>
 
         <div class="zuno-vform-col">
@@ -134,7 +141,7 @@ onBeforeUnmount(() => {
             :multiline="true"
             :wide="true"
             :autofocus="true"
-            :placeholder="replyTo ? 'ᠬᠠᠷᠢᠭᠤ ᠪᠢᠴᠢᠬᠦ…' : 'ᠶᠠᠭᠤ ᠪᠣᠳᠣᠵᠤ ᠪᠠᠢᠨ᠎ᠠ ᠪᠤᠢ…'"
+            :placeholder="replyTo ? 'ᠬᠠᠷᠢᠭᠤ ᠪᠢᠴᠢᠬᠦ…' : quotePost ? 'ᠡᠰᠢᠯᠡᠯ ᠪᠢᠴᠢᠬᠦ…' : 'ᠶᠠᠭᠤ ᠪᠣᠳᠣᠵᠤ ᠪᠠᠢᠨ᠎ᠠ ᠪᠤᠢ…'"
             @submit="handleSubmit"
           />
         </div>
@@ -173,7 +180,7 @@ onBeforeUnmount(() => {
           :disabled="!canSubmit"
           @click="handleSubmit"
         >
-          {{ busy ? '…' : replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : 'ᠨᠡᠢᠲᠡᠯᠡᠬᠦ' }}
+          {{ busy ? '…' : replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠨᠡᠢᠲᠡᠯᠡᠬᠦ' }}
         </button>
 
         <button

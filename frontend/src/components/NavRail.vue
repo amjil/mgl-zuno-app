@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { UserProfile } from '../api/zuno';
 
-export type NavTab = 'explore' | 'following' | 'profile' | 'post';
+export type NavTab = 'explore' | 'following' | 'search' | 'hashtag' | 'profile' | 'post';
 
 const props = defineProps<{
   activeTab: NavTab;
@@ -10,8 +10,9 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  navigate: [tab: 'explore' | 'following' | 'profile'];
+  navigate: [tab: 'explore' | 'following' | 'search' | 'profile'];
   compose: [];
+  openBlocks: [];
   login: [];
   logout: [];
 }>();
@@ -63,6 +64,19 @@ const userInitial = computed(() => {
       <button
         type="button"
         class="zuno-rail-btn"
+        :class="{ active: activeTab === 'search' }"
+        title="ᠬᠠᠢᠯᠲᠠ (Search)"
+        @click="emit('navigate', 'search')"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-rail-btn"
         :class="{ active: activeTab === 'profile' }"
         title="ᠮᠢᠨᠦ ᠨᠢᠭᠤᠷ (Profile)"
         @click="user ? emit('navigate', 'profile') : emit('login')"
@@ -97,6 +111,18 @@ const userInitial = computed(() => {
         >
           <img v-if="user.avatar_url" :src="user.avatar_url" alt="" />
           <span v-else>{{ userInitial }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="zuno-rail-btn is-subtle"
+          title="ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ (Blocked Users)"
+          @click="emit('openBlocks')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+          </svg>
         </button>
 
         <button

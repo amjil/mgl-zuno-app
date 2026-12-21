@@ -1258,3 +1258,261 @@ mgl-candidates[variant="bar"] {
     min-width: 8rem;
   }
 }
+
+/* ==========================================================================
+   Phase 2B: Inline Tokens, Quote Cards, Trending, Search, Report & Blocks
+   ========================================================================== */
+
+.zuno-token-tag,
+.zuno-token-mention,
+.zuno-token-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  color: var(--mn-accent);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.zuno-token-tag:hover,
+.zuno-token-mention:hover,
+.zuno-token-link:hover {
+  color: var(--mn-indigo);
+  text-decoration: underline;
+}
+
+.zuno-token-link {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 13px;
+}
+
+/* Nested quoted post card */
+.zuno-quote-card {
+  flex: 0 0 auto;
+  max-width: 14rem;
+  padding: 0.65rem 0.6rem;
+  border-radius: 0.78rem;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line-strong);
+  border-left: 3px solid var(--mn-indigo);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.zuno-quote-card:hover {
+  background: #edf4ff;
+  border-color: rgba(79, 70, 229, 0.42);
+}
+
+.zuno-quote-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.zuno-quote-author {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--mn-text);
+}
+
+.zuno-quote-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--mn-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zuno-quote-thumbs {
+  display: flex;
+  flex-direction: row;
+  gap: 0.3rem;
+  writing-mode: horizontal-tb;
+}
+
+.zuno-quote-thumbs img {
+  width: 3.6rem;
+  height: 3.6rem;
+  border-radius: 0.45rem;
+  object-fit: cover;
+  border: 1px solid var(--mn-line);
+}
+
+.zuno-quote-unavailable {
+  padding: 0.55rem 0.5rem;
+  border-radius: 0.65rem;
+  background: var(--zuno-spine-bg);
+  border: 1px dashed var(--mn-line-strong);
+  color: var(--mn-muted);
+  font-size: 14px;
+}
+
+/* Active repost state */
+.zuno-act-btn.is-reposted {
+  color: #16a34a;
+}
+
+.zuno-profile-top-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.zuno-vbtn.danger {
+  color: var(--mn-danger);
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+/* Trending hashtags & Hashtag timeline header */
+.zuno-trending-card,
+.zuno-hashtag-header {
+  flex: 0 0 auto;
+  height: 100%;
+  max-width: 14rem;
+  padding: 0.9rem 0.8rem;
+  border-radius: 1rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line-strong);
+  box-shadow: var(--zuno-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+  box-sizing: border-box;
+}
+
+.zuno-trending-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--mn-text);
+  padding-right: 0.45rem;
+  border-right: 1px solid var(--mn-line);
+}
+
+.zuno-trending-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.42rem;
+  overflow-x: auto;
+}
+
+.zuno-tag-chip,
+.zuno-tag-card {
+  border: 1px solid var(--mn-line);
+  border-radius: 0.65rem;
+  padding: 0.45rem 0.42rem;
+  background: var(--zuno-spine-bg);
+  color: var(--mn-accent-deep);
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.zuno-tag-chip:hover,
+.zuno-tag-card:hover {
+  background: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.38);
+}
+
+.zuno-tag-card {
+  height: 100%;
+  background: var(--mn-surface);
+  padding: 0.85rem 0.65rem;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.zuno-tag-count {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--mn-muted);
+}
+
+/* Search view controls */
+.zuno-search-panel {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem 0.65rem;
+  border-radius: 1rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line-strong);
+  box-shadow: var(--zuno-shadow-sm);
+  box-sizing: border-box;
+}
+
+.zuno-search-input-box {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+/* Report reasons & blocked user cards */
+.zuno-reason-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.zuno-reason-chip {
+  border: 1px solid var(--mn-line-strong);
+  border-radius: 0.65rem;
+  padding: 0.55rem 0.42rem;
+  background: var(--zuno-spine-bg);
+  color: var(--mn-text);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.zuno-reason-chip.active {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.45);
+  color: var(--mn-danger);
+  font-weight: 600;
+}
+
+.zuno-block-card {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0.75rem 0.6rem;
+  border-radius: 0.85rem;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+}
+
+.zuno-unblock-btn {
+  margin-inline-start: auto;
+}

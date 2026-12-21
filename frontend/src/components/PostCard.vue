@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { wrapEmoji } from 'mgl-common-ui';
 import type { PostItem } from '../api/zuno';
+import { tokenizePostText } from '../utils/postText';
 
 const AVATAR_PALETTE = ['#2563eb', '#4f46e5', '#0284c7', '#7c3aed', '#0d9488'];
 
@@ -13,9 +13,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openPost: [post: PostItem];
+  openPostById: [postId: string];
   openProfile: [username: string];
+  openHashtag: [name: string];
   toggleLike: [post: PostItem];
+  toggleRepost: [post: PostItem];
+  quote: [post: PostItem];
   reply: [post: PostItem];
+  report: [post: PostItem];
   delete: [post: PostItem];
   openLightbox: [payload: { urls: string[]; index: number }];
 }>();
@@ -41,18 +46,27 @@ const avatarBg = computed(() => {
 
 const hasMongolian = computed(() => /[\u1800-\u18AF]/.test(props.post.content));
 const isAuthorMongolian = computed(() => /[\u1800-\u18AF]/.test(authorName.value));
+const contentTokens = computed(() => tokenizePostText(props.post.content));
 
-const safeContentHtml = computed(() => (props.post.content ? wrapEmoji(props.post.content) : ''));
+const quoteHasMongolian = computed(() =>
+  props.post.quote_post ? /[\u1800-\u18AF]/.test(props.post.quote_post.content) : false,
+);
 
-const timeLabel = computed(() => {
-  const d = new Date(props.post.created_at);
+const timeLabel = computed(() => formatRelativeTime(props.post.created_at));
+
+function formatRelativeTime(iso: string): string {
+  const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
   if (diffSec < 60) return 'now';
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`;
   return `${d.getMonth() + 1}/${d.getDate()}`;
-});
+}
+
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
 
 function openImage(index: number): void {
   const urls = props.post.media.map((m) => m.url || m.thumbnail_url || '').filter(Boolean);
@@ -92,23 +106,48 @@ function openImage(index: number): void {
       <span class="zuno-post-handle">@{{ post.author.username }}</span>
       <time class="zuno-post-time" :datetime="post.created_at">{{ timeLabel }}</time>
 
-      <span
-        v-if="post.visibility === 'followers'"
-        class="zuno-vis-badge"
-        title="Followers only"
-      >
+      <span v-if="post.visibility === 'followers'" class="zuno-vis-badge" title="Followers only">
         🔒
       </span>
     </header>
 
-    <!-- Post content & up to 4 images -->
+    <!-- Tokenized content, media & optional nested quote card -->
     <div class="zuno-post-body-col">
       <p
-        v-if="safeContentHtml"
+        v-if="contentTokens.length > 0"
         class="zuno-post-content"
         :class="hasMongolian ? 'mn-text' : 'is-non-mongolian'"
-        v-html="safeContentHtml"
-      />
+      >
+        <template v-for="(tok, idx) in contentTokens" :key="idx">
+          <button
+            v-if="tok.kind === 'hashtag'"
+            type="button"
+            class="zuno-token-tag"
+            @click.stop="emit('openHashtag', tok.value)"
+          >
+            {{ tok.text }}
+          </button>
+          <button
+            v-else-if="tok.kind === 'mention'"
+            type="button"
+            class="zuno-token-mention"
+            @click.stop="emit('openProfile', tok.value)"
+          >
+            {{ tok.text }}
+          </button>
+          <a
+            v-else-if="tok.kind === 'link'"
+            class="zuno-token-link"
+            :href="tok.value"
+            target="_blank"
+            rel="noopener noreferrer"
+            @click.stop
+          >
+            {{ tok.text }}
+          </a>
+          <template v-else>{{ tok.text }}</template>
+        </template>
+      </p>
 
       <div
         v-if="post.media.length > 0"
@@ -126,9 +165,49 @@ function openImage(index: number): void {
           <img :src="m.thumbnail_url || m.url" :alt="m.alt_text || 'image'" loading="lazy" />
         </button>
       </div>
+
+      <!-- Nested quoted post card (1-level) -->
+      <div
+        v-if="post.quote_post"
+        class="zuno-quote-card"
+        @click.stop="emit('openPostById', post.quote_post.post_id)"
+      >
+        <div class="zuno-quote-head">
+          <span
+            class="zuno-quote-author"
+            :class="isMongolian(post.quote_post.author.display_name || post.quote_post.author.username) ? 'mn-text' : 'is-sideways'"
+          >
+            {{ post.quote_post.author.display_name || post.quote_post.author.username }}
+          </span>
+          <span class="zuno-post-handle">@{{ post.quote_post.author.username }}</span>
+          <time class="zuno-post-time">{{ formatRelativeTime(post.quote_post.created_at) }}</time>
+        </div>
+
+        <p
+          v-if="post.quote_post.content"
+          class="zuno-quote-text"
+          :class="quoteHasMongolian ? 'mn-text' : 'is-non-mongolian'"
+        >
+          {{ post.quote_post.content }}
+        </p>
+
+        <div v-if="post.quote_post.media.length > 0" class="zuno-quote-thumbs">
+          <img
+            v-for="qm in post.quote_post.media.slice(0, 2)"
+            :key="qm.id"
+            :src="qm.thumbnail_url || qm.url"
+            alt=""
+            loading="lazy"
+          />
+        </div>
+      </div>
+
+      <div v-else-if="post.quote_unavailable" class="zuno-quote-unavailable mn-text">
+        〈 ᠡᠬᠢ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠪᠠᠢᠬᠤ ᠦᠭᠡᠢ 〉
+      </div>
     </div>
 
-    <!-- Right-edge engagement bar (reply, like, delete) -->
+    <!-- Right-edge engagement bar -->
     <footer class="zuno-post-actions" @click.stop>
       <button
         type="button"
@@ -140,6 +219,34 @@ function openImage(index: number): void {
           <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
         <span v-if="post.reply_count > 0" class="zuno-act-count">{{ post.reply_count }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-act-btn"
+        :class="{ 'is-reposted': post.is_reposted }"
+        title="ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ (Repost)"
+        @click="emit('toggleRepost', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="17 1 21 5 17 9" />
+          <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+          <polyline points="7 23 3 19 7 15" />
+          <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+        </svg>
+        <span v-if="post.repost_count > 0" class="zuno-act-count">{{ post.repost_count }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="zuno-act-btn"
+        title="ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ (Quote)"
+        @click="emit('quote', post)"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+        </svg>
       </button>
 
       <button
@@ -166,6 +273,19 @@ function openImage(index: number): void {
           <polyline points="3 6 5 6 21 6" />
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
           <path d="M10 11v6M14 11v6" />
+        </svg>
+      </button>
+
+      <button
+        v-else
+        type="button"
+        class="zuno-act-btn is-delete"
+        title="ᠮᠡᠳᠡᠭᠳᠡᠬᠦ (Report)"
+        @click="emit('report', post)"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+          <line x1="4" y1="22" x2="4" y2="15" />
         </svg>
       </button>
     </footer>

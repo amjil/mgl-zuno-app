@@ -3,8 +3,12 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useAuth } from './composables/useAuth';
 import {
   ZunoApiClient,
+  type BlockedUser,
+  type HashtagItem,
   type PostItem,
   type PostVisibility,
+  type ReportReason,
+  type ReportTargetType,
   type UpdateProfilePayload,
   type UserCard,
   type UserProfile,
@@ -14,6 +18,9 @@ import PostCard from './components/PostCard.vue';
 import ProfileView, { type ProfileTab } from './components/ProfileView.vue';
 import ComposeSheet from './components/ComposeSheet.vue';
 import EditProfileSheet from './components/EditProfileSheet.vue';
+import SearchView from './components/SearchView.vue';
+import ReportSheet from './components/ReportSheet.vue';
+import BlocksSheet from './components/BlocksSheet.vue';
 
 const auth = useAuth();
 const api = new ZunoApiClient(auth.getOptionalAccessToken);
@@ -45,15 +52,43 @@ const profileLoading = ref(false);
 const profileLoadingMore = ref(false);
 const followBusy = ref(false);
 
+// Trending hashtags & Hashtag timeline view
+const trendingTags = ref<HashtagItem[]>([]);
+const activeHashtagName = ref('');
+const activeHashtagMeta = ref<HashtagItem | null>(null);
+const hashtagPosts = ref<PostItem[]>([]);
+const hashtagCursor = ref('');
+const hashtagHasMore = ref(false);
+const hashtagLoading = ref(false);
+const hashtagLoadingMore = ref(false);
+
 // Overlays
 const composeOpen = ref(false);
 const composeReplyTarget = ref<PostItem | null>(null);
+const composeQuoteTarget = ref<PostItem | null>(null);
 const editProfileOpen = ref(false);
 const deleteCandidate = ref<PostItem | null>(null);
 const deleteBusy = ref(false);
 const lightbox = ref<{ urls: string[]; index: number } | null>(null);
 const toast = ref<{ text: string; kind: 'info' | 'error' } | null>(null);
 let toastTimer = 0;
+
+// Quote / Report / Blocks overlays
+const reportTarget = ref<{
+  targetType: ReportTargetType;
+  targetId: string;
+  label: string;
+} | null>(null);
+const blocksOpen = ref(false);
+const blockedUsers = ref<BlockedUser[]>([]);
+const blocksLoading = ref(false);
+const unblockingId = ref('');
+
+const searchViewRef = ref<{
+  patchPost: (postId: string, updater: (p: PostItem) => PostItem) => void;
+  removePost: (postId: string) => void;
+  removeAuthorPosts: (authorId: string) => void;
+} | null>(null);
 
 function showToast(text: string, kind: 'info' | 'error' = 'info'): void {
   toast.value = { text, kind };
@@ -70,6 +105,8 @@ function showError(err: unknown): void {
 const headerTitle = computed(() => {
   if (activeView.value === 'following') return 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ';
   if (activeView.value === 'explore') return 'ᠨᠡᠭᠡᠭᠡᠬᠦ';
+  if (activeView.value === 'search') return 'ᠬᠠᠢᠯᠲᠠ';
+  if (activeView.value === 'hashtag') return `#${activeHashtagMeta.value?.name || activeHashtagName.value}`;
   if (activeView.value === 'post') return 'ᠨᠡᠢᠲᠡᠯᠡᠯ';
   return profileData.value?.display_name || profileData.value?.username || 'ᠨᠢᠭᠤᠷ';
 });
@@ -77,6 +114,14 @@ const headerTitle = computed(() => {
 function pushPath(path: string): void {
   if (window.location.pathname !== path) {
     window.history.pushState({}, '', path);
+  }
+}
+
+async function refreshTrending(): Promise<void> {
+  try {
+    trendingTags.value = await api.getTrendingHashtags(10);
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -214,10 +259,53 @@ async function loadProfileTab(tab: ProfileTab, reset = true): Promise<void> {
   }
 }
 
-function handleNavigate(tab: 'explore' | 'following' | 'profile'): void {
+async function openHashtag(name: string, pushUrl = true): Promise<void> {
+  const clean = name.replace(/^#/, '').trim();
+  if (!clean) return;
+  activeView.value = 'hashtag';
+  activeHashtagName.value = clean;
+  activeHashtagMeta.value = null;
+  hashtagPosts.value = [];
+  hashtagCursor.value = '';
+  hashtagHasMore.value = false;
+  if (pushUrl) pushPath(`/tag/${encodeURIComponent(clean)}`);
+
+  hashtagLoading.value = true;
+  try {
+    const [meta, postsRes] = await Promise.all([
+      api.getHashtag(clean).catch(() => null),
+      api.listHashtagPosts(clean, '', 20),
+    ]);
+    activeHashtagMeta.value = meta;
+    hashtagPosts.value = postsRes.items;
+    hashtagCursor.value = postsRes.nextCursor;
+    hashtagHasMore.value = postsRes.hasMore;
+  } catch (err) {
+    showError(err);
+  } finally {
+    hashtagLoading.value = false;
+  }
+}
+
+async function loadMoreHashtagPosts(): Promise<void> {
+  if (!activeHashtagName.value || !hashtagHasMore.value || hashtagLoadingMore.value) return;
+  hashtagLoadingMore.value = true;
+  try {
+    const res = await api.listHashtagPosts(activeHashtagName.value, hashtagCursor.value, 20);
+    hashtagPosts.value = [...hashtagPosts.value, ...res.items];
+    hashtagCursor.value = res.nextCursor;
+    hashtagHasMore.value = res.hasMore;
+  } catch (err) {
+    showError(err);
+  } finally {
+    hashtagLoadingMore.value = false;
+  }
+}
+
+function handleNavigate(tab: 'explore' | 'following' | 'search' | 'profile'): void {
   if (tab === 'explore') {
     pushPath('/explore');
-    void loadFeed('explore', true);
+    void Promise.all([loadFeed('explore', true), refreshTrending()]);
   } else if (tab === 'following') {
     if (!auth.user.value) {
       auth.login();
@@ -225,6 +313,10 @@ function handleNavigate(tab: 'explore' | 'following' | 'profile'): void {
     }
     pushPath('/home');
     void loadFeed('following', true);
+  } else if (tab === 'search') {
+    activeView.value = 'search';
+    pushPath('/search');
+    void refreshTrending();
   } else if (tab === 'profile') {
     if (!auth.user.value) {
       auth.login();
@@ -234,22 +326,31 @@ function handleNavigate(tab: 'explore' | 'following' | 'profile'): void {
   }
 }
 
-function openCompose(replyTo: PostItem | null = null): void {
+function openCompose(opts?: { replyTo?: PostItem | null; quotePost?: PostItem | null }): void {
   if (!auth.user.value) {
     auth.login();
     return;
   }
-  composeReplyTarget.value = replyTo;
+  composeReplyTarget.value = opts?.replyTo ?? null;
+  composeQuoteTarget.value = opts?.quotePost ?? null;
   composeOpen.value = true;
+}
+
+function closeCompose(): void {
+  composeOpen.value = false;
+  composeReplyTarget.value = null;
+  composeQuoteTarget.value = null;
 }
 
 function syncPostAcrossLists(postId: string, updater: (p: PostItem) => PostItem): void {
   feedItems.value = feedItems.value.map((p) => (p.post_id === postId ? updater(p) : p));
   profilePosts.value = profilePosts.value.map((p) => (p.post_id === postId ? updater(p) : p));
+  hashtagPosts.value = hashtagPosts.value.map((p) => (p.post_id === postId ? updater(p) : p));
   detailReplies.value = detailReplies.value.map((p) => (p.post_id === postId ? updater(p) : p));
   if (detailPost.value?.post_id === postId) {
     detailPost.value = updater(detailPost.value);
   }
+  searchViewRef.value?.patchPost(postId, updater);
 }
 
 async function handleSubmitPost(payload: {
@@ -257,6 +358,7 @@ async function handleSubmitPost(payload: {
   visibility: PostVisibility;
   media: Array<{ file_id: string }>;
   replyToPostId?: string;
+  quotePostId?: string;
   idempotencyKey: string;
 }): Promise<void> {
   if (payload.replyToPostId) {
@@ -274,6 +376,24 @@ async function handleSubmitPost(payload: {
       detailReplies.value = [...detailReplies.value, reply];
     }
     showToast('Reply published');
+    return;
+  }
+
+  if (payload.quotePostId) {
+    const created = await api.quotePost(payload.quotePostId, {
+      content: payload.content,
+      visibility: payload.visibility,
+      media: payload.media,
+      idempotencyKey: payload.idempotencyKey,
+    });
+    syncPostAcrossLists(payload.quotePostId, (p) => ({
+      ...p,
+      repost_count: p.repost_count + 1,
+    }));
+    if (activeView.value === 'following' || (activeView.value === 'explore' && created.visibility === 'public')) {
+      feedItems.value = [created, ...feedItems.value.filter((p) => p.post_id !== created.post_id)];
+    }
+    showToast('Quote published');
     return;
   }
 
@@ -331,6 +451,37 @@ async function handleToggleLike(post: PostItem): Promise<void> {
   }
 }
 
+async function handleToggleRepost(post: PostItem): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  const prev = post.is_reposted;
+  const prevCount = post.repost_count;
+  const next = !prev;
+  syncPostAcrossLists(post.post_id, (p) => ({
+    ...p,
+    is_reposted: next,
+    repost_count: Math.max(0, prevCount + (next ? 1 : -1)),
+  }));
+
+  try {
+    const res = next ? await api.repostPost(post.post_id) : await api.unrepostPost(post.post_id);
+    syncPostAcrossLists(post.post_id, (p) => ({
+      ...p,
+      is_reposted: res.reposted,
+      repost_count: res.repost_count,
+    }));
+  } catch (err) {
+    syncPostAcrossLists(post.post_id, (p) => ({
+      ...p,
+      is_reposted: prev,
+      repost_count: prevCount,
+    }));
+    showError(err);
+  }
+}
+
 async function confirmDeletePost(): Promise<void> {
   const target = deleteCandidate.value;
   if (!target || deleteBusy.value) return;
@@ -339,7 +490,9 @@ async function confirmDeletePost(): Promise<void> {
     await api.deletePost(target.post_id);
     feedItems.value = feedItems.value.filter((p) => p.post_id !== target.post_id);
     profilePosts.value = profilePosts.value.filter((p) => p.post_id !== target.post_id);
+    hashtagPosts.value = hashtagPosts.value.filter((p) => p.post_id !== target.post_id);
     detailReplies.value = detailReplies.value.filter((p) => p.post_id !== target.post_id);
+    searchViewRef.value?.removePost(target.post_id);
     if (target.reply_to_post_id) {
       syncPostAcrossLists(target.reply_to_post_id, (p) => ({
         ...p,
@@ -386,6 +539,93 @@ async function handleToggleFollow(): Promise<void> {
   }
 }
 
+async function handleToggleBlock(): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  const prof = profileData.value;
+  if (!prof || followBusy.value) return;
+
+  const nextBlocked = !prof.is_blocked;
+  followBusy.value = true;
+  try {
+    if (nextBlocked) {
+      await api.blockUser(prof.user_id);
+      profileData.value = {
+        ...prof,
+        is_blocked: true,
+        is_following: false,
+        follower_count: prof.is_following ? Math.max(0, prof.follower_count - 1) : prof.follower_count,
+      };
+      feedItems.value = feedItems.value.filter((p) => p.author_id !== prof.user_id);
+      hashtagPosts.value = hashtagPosts.value.filter((p) => p.author_id !== prof.user_id);
+      profilePosts.value = [];
+      searchViewRef.value?.removeAuthorPosts(prof.user_id);
+      showToast(`Blocked @${prof.username}`);
+    } else {
+      await api.unblockUser(prof.user_id);
+      await openProfile(prof.username, false);
+      showToast(`Unblocked @${prof.username}`);
+    }
+  } catch (err) {
+    showError(err);
+  } finally {
+    followBusy.value = false;
+  }
+}
+
+async function openBlocksSheet(): Promise<void> {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  blocksOpen.value = true;
+  blocksLoading.value = true;
+  try {
+    const res = await api.listBlocks('', 50);
+    blockedUsers.value = res.items;
+  } catch (err) {
+    showError(err);
+  } finally {
+    blocksLoading.value = false;
+  }
+}
+
+async function handleUnblockFromSheet(u: BlockedUser): Promise<void> {
+  unblockingId.value = u.user_id;
+  try {
+    await api.unblockUser(u.user_id);
+    blockedUsers.value = blockedUsers.value.filter((b) => b.user_id !== u.user_id);
+    if (profileData.value?.user_id === u.user_id) {
+      profileData.value = { ...profileData.value, is_blocked: false };
+    }
+    showToast(`Unblocked @${u.username}`);
+  } catch (err) {
+    showError(err);
+  } finally {
+    unblockingId.value = '';
+  }
+}
+
+function openReport(targetType: ReportTargetType, targetId: string, label: string): void {
+  if (!auth.user.value) {
+    auth.login();
+    return;
+  }
+  reportTarget.value = { targetType, targetId, label };
+}
+
+async function handleSubmitReport(payload: {
+  target_type: ReportTargetType;
+  target_id: string;
+  reason: ReportReason;
+  description: string;
+}): Promise<void> {
+  await api.createReport(payload);
+  showToast('Report submitted');
+}
+
 async function handleSaveProfile(payload: UpdateProfilePayload): Promise<void> {
   const updated = await api.updateMe(payload);
   auth.setUser(updated);
@@ -415,6 +655,16 @@ async function routeFromLocation(): Promise<void> {
     await openPostDetail(decodeURIComponent(postMatch[1]), false);
     return;
   }
+  const tagMatch = path.match(/^\/tag\/([^/]+)$/);
+  if (tagMatch) {
+    await openHashtag(decodeURIComponent(tagMatch[1]), false);
+    return;
+  }
+  if (path === '/search') {
+    activeView.value = 'search';
+    await refreshTrending();
+    return;
+  }
   if (path === '/home' && auth.user.value) {
     await loadFeed('following', true);
     return;
@@ -423,7 +673,7 @@ async function routeFromLocation(): Promise<void> {
     await loadFeed('following', true);
     return;
   }
-  await loadFeed('explore', true);
+  await Promise.all([loadFeed('explore', true), refreshTrending()]);
 }
 
 function onGlobalKeydown(e: KeyboardEvent): void {
@@ -437,8 +687,10 @@ function onGlobalKeydown(e: KeyboardEvent): void {
   }
   if (e.key !== 'Escape') return;
   if (deleteCandidate.value && !deleteBusy.value) deleteCandidate.value = null;
-  else if (composeOpen.value) composeOpen.value = false;
+  else if (composeOpen.value) closeCompose();
   else if (editProfileOpen.value) editProfileOpen.value = false;
+  else if (reportTarget.value) reportTarget.value = null;
+  else if (blocksOpen.value) blocksOpen.value = false;
 }
 
 onMounted(async () => {
@@ -468,7 +720,8 @@ onBeforeUnmount(() => {
       :active-tab="activeView"
       :user="auth.user.value"
       @navigate="handleNavigate"
-      @compose="openCompose(null)"
+      @compose="openCompose()"
+      @open-blocks="openBlocksSheet"
       @login="auth.login"
       @logout="handleLogout"
     />
@@ -476,7 +729,7 @@ onBeforeUnmount(() => {
     <!-- Vertical view title spine -->
     <aside class="zuno-view-spine">
       <button
-        v-if="activeView === 'post' || (activeView === 'profile' && profileData?.user_id !== auth.user.value?.user_id)"
+        v-if="activeView === 'post' || activeView === 'hashtag' || (activeView === 'profile' && profileData?.user_id !== auth.user.value?.user_id)"
         type="button"
         class="zuno-icon-btn"
         title="Back"
@@ -519,6 +772,25 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
+          <section
+            v-if="activeView === 'explore' && trendingTags.length > 0"
+            class="zuno-trending-card"
+          >
+            <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
+            <div class="zuno-trending-list">
+              <button
+                v-for="tag in trendingTags"
+                :key="tag.hashtag_id"
+                type="button"
+                class="zuno-tag-chip"
+                @click="openHashtag(tag.name)"
+              >
+                <span :class="/[\u1800-\u18AF]/.test(tag.name) ? 'mn-text' : 'is-sideways'">#{{ tag.name }}</span>
+                <span class="zuno-tag-count">{{ tag.post_count }}</span>
+              </button>
+            </div>
+          </section>
+
           <div v-if="feedLoading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
 
           <div v-else-if="feedItems.length === 0" class="zuno-empty-card">
@@ -545,9 +817,14 @@ onBeforeUnmount(() => {
             :post="item"
             :current-user-id="auth.user.value?.user_id"
             @open-post="openPostDetail($event)"
+            @open-post-by-id="openPostDetail($event)"
             @open-profile="openProfile($event)"
+            @open-hashtag="openHashtag($event)"
             @toggle-like="handleToggleLike"
-            @reply="openCompose($event)"
+            @toggle-repost="handleToggleRepost"
+            @quote="openCompose({ quotePost: $event })"
+            @reply="openCompose({ replyTo: $event })"
+            @report="openReport('post', $event.post_id, '@' + $event.author.username)"
             @delete="deleteCandidate = $event"
             @open-lightbox="lightbox = $event"
           />
@@ -563,6 +840,69 @@ onBeforeUnmount(() => {
           </button>
         </template>
 
+        <!-- Search -->
+        <SearchView
+          v-else-if="activeView === 'search'"
+          ref="searchViewRef"
+          :current-user-id="auth.user.value?.user_id"
+          :trending="trendingTags"
+          :search-posts="(q, c, s) => api.searchPosts(q, c, 20, s)"
+          :search-users="(q, c, s) => api.searchUsers(q, c, 20, s)"
+          :search-hashtags="(q, s) => api.searchHashtags(q, 20, s)"
+          @open-post="openPostDetail($event)"
+          @open-post-by-id="openPostDetail($event)"
+          @open-profile="openProfile($event)"
+          @open-hashtag="openHashtag($event)"
+          @toggle-like="handleToggleLike"
+          @toggle-repost="handleToggleRepost"
+          @quote="openCompose({ quotePost: $event })"
+          @reply="openCompose({ replyTo: $event })"
+          @report="openReport('post', $event.post_id, '@' + $event.author.username)"
+          @delete-post="deleteCandidate = $event"
+          @open-lightbox="lightbox = $event"
+        />
+
+        <!-- Hashtag timeline -->
+        <template v-else-if="activeView === 'hashtag'">
+          <section class="zuno-hashtag-header">
+            <h3 class="zuno-trending-title mn-text">
+              #{{ activeHashtagMeta?.name || activeHashtagName }}
+            </h3>
+            <span class="zuno-tag-count">{{ activeHashtagMeta?.post_count ?? hashtagPosts.length }}</span>
+          </section>
+
+          <div v-if="hashtagLoading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
+          <div v-else-if="hashtagPosts.length === 0" class="zuno-empty-card mn-text">ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ</div>
+
+          <PostCard
+            v-for="p in hashtagPosts"
+            :key="p.post_id"
+            :post="p"
+            :current-user-id="auth.user.value?.user_id"
+            @open-post="openPostDetail($event)"
+            @open-post-by-id="openPostDetail($event)"
+            @open-profile="openProfile($event)"
+            @open-hashtag="openHashtag($event)"
+            @toggle-like="handleToggleLike"
+            @toggle-repost="handleToggleRepost"
+            @quote="openCompose({ quotePost: $event })"
+            @reply="openCompose({ replyTo: $event })"
+            @report="openReport('post', $event.post_id, '@' + $event.author.username)"
+            @delete="deleteCandidate = $event"
+            @open-lightbox="lightbox = $event"
+          />
+
+          <button
+            v-if="hashtagHasMore"
+            type="button"
+            class="zuno-vbtn zuno-load-more mn-text"
+            :disabled="hashtagLoadingMore"
+            @click="loadMoreHashtagPosts"
+          >
+            {{ hashtagLoadingMore ? '…' : 'ᠨᠡᠮᠡᠵᠦ ᠦᠵᠡᠬᠦ' }}
+          </button>
+        </template>
+
         <!-- Post Detail & Replies -->
         <template v-else-if="activeView === 'post'">
           <div v-if="detailLoading && !detailPost" class="zuno-empty-card mn-text">
@@ -574,9 +914,14 @@ onBeforeUnmount(() => {
               :post="detailPost"
               :current-user-id="auth.user.value?.user_id"
               :is-detail="true"
+              @open-post-by-id="openPostDetail($event)"
               @open-profile="openProfile($event)"
+              @open-hashtag="openHashtag($event)"
               @toggle-like="handleToggleLike"
-              @reply="openCompose($event)"
+              @toggle-repost="handleToggleRepost"
+              @quote="openCompose({ quotePost: $event })"
+              @reply="openCompose({ replyTo: $event })"
+              @report="openReport('post', $event.post_id, '@' + $event.author.username)"
               @delete="deleteCandidate = $event"
               @open-lightbox="lightbox = $event"
             />
@@ -588,7 +933,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="zuno-vbtn primary mn-text"
-                @click="openCompose(detailPost)"
+                @click="openCompose({ replyTo: detailPost })"
               >
                 ᠬᠠᠷᠢᠭᠤᠯᠬᠤ
               </button>
@@ -604,9 +949,14 @@ onBeforeUnmount(() => {
               :post="rep"
               :current-user-id="auth.user.value?.user_id"
               @open-post="openPostDetail($event)"
+              @open-post-by-id="openPostDetail($event)"
               @open-profile="openProfile($event)"
+              @open-hashtag="openHashtag($event)"
               @toggle-like="handleToggleLike"
-              @reply="openCompose($event)"
+              @toggle-repost="handleToggleRepost"
+              @quote="openCompose({ quotePost: $event })"
+              @reply="openCompose({ replyTo: $event })"
+              @report="openReport('post', $event.post_id, '@' + $event.author.username)"
               @delete="deleteCandidate = $event"
               @open-lightbox="lightbox = $event"
             />
@@ -637,11 +987,19 @@ onBeforeUnmount(() => {
           :follow-busy="followBusy"
           @select-tab="loadProfileTab($event, true)"
           @toggle-follow="handleToggleFollow"
+          @toggle-block="handleToggleBlock"
+          @open-blocks="openBlocksSheet"
+          @report-user="profileData && openReport('user', profileData.user_id, '@' + profileData.username)"
           @edit-profile="editProfileOpen = true"
           @open-profile="openProfile($event)"
           @open-post="openPostDetail($event)"
+          @open-post-by-id="openPostDetail($event)"
+          @open-hashtag="openHashtag($event)"
           @toggle-like="handleToggleLike"
-          @reply="openCompose($event)"
+          @toggle-repost="handleToggleRepost"
+          @quote-post="openCompose({ quotePost: $event })"
+          @reply="openCompose({ replyTo: $event })"
+          @report-post="openReport('post', $event.post_id, '@' + $event.author.username)"
           @delete-post="deleteCandidate = $event"
           @load-more="loadProfileTab(profileTab, false)"
           @open-lightbox="lightbox = $event"
@@ -655,9 +1013,10 @@ onBeforeUnmount(() => {
     <ComposeSheet
       v-if="composeOpen"
       :reply-to="composeReplyTarget"
+      :quote-post="composeQuoteTarget"
       :get-optional-token="auth.getOptionalAccessToken"
       :submit-post="handleSubmitPost"
-      @close="composeOpen = false"
+      @close="closeCompose"
     />
 
     <EditProfileSheet
@@ -666,6 +1025,24 @@ onBeforeUnmount(() => {
       :get-optional-token="auth.getOptionalAccessToken"
       :save-profile="handleSaveProfile"
       @close="editProfileOpen = false"
+    />
+
+    <ReportSheet
+      v-if="reportTarget"
+      :target-type="reportTarget.targetType"
+      :target-id="reportTarget.targetId"
+      :target-label="reportTarget.label"
+      :submit-report="handleSubmitReport"
+      @close="reportTarget = null"
+    />
+
+    <BlocksSheet
+      v-if="blocksOpen"
+      :items="blockedUsers"
+      :loading="blocksLoading"
+      :busy-id="unblockingId"
+      @unblock="handleUnblockFromSheet"
+      @close="blocksOpen = false"
     />
 
     <!-- Vertical delete confirm dialog -->

@@ -20,11 +20,19 @@ const props = defineProps<{
 const emit = defineEmits<{
   selectTab: [tab: ProfileTab];
   toggleFollow: [];
+  toggleBlock: [];
+  openBlocks: [];
+  reportUser: [];
   editProfile: [];
   openProfile: [username: string];
   openPost: [post: PostItem];
+  openPostById: [postId: string];
+  openHashtag: [name: string];
   toggleLike: [post: PostItem];
+  toggleRepost: [post: PostItem];
+  quotePost: [post: PostItem];
   reply: [post: PostItem];
+  reportPost: [post: PostItem];
   deletePost: [post: PostItem];
   loadMore: [];
   openLightbox: [payload: { urls: string[]; index: number }];
@@ -51,25 +59,48 @@ function isMongolian(text: string): boolean {
           <span v-else>{{ Array.from((profile.display_name || profile.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
         </div>
 
-        <button
-          v-if="isOwnProfile"
-          type="button"
-          class="zuno-vbtn mn-text"
-          @click="emit('editProfile')"
-        >
-          ᠵᠠᠰᠠᠬᠤ
-        </button>
+        <div class="zuno-profile-top-actions">
+          <template v-if="isOwnProfile">
+            <button type="button" class="zuno-vbtn mn-text" @click="emit('editProfile')">
+              ᠵᠠᠰᠠᠬᠤ
+            </button>
+            <button type="button" class="zuno-icon-btn bordered" title="Blocked users" @click="emit('openBlocks')">
+              🚫
+            </button>
+          </template>
 
-        <button
-          v-else
-          type="button"
-          class="zuno-vbtn mn-text"
-          :class="{ primary: !profile.is_following }"
-          :disabled="followBusy"
-          @click="emit('toggleFollow')"
-        >
-          {{ profile.is_following ? 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ' : 'ᠳᠠᠭᠠᠬᠤ' }}
-        </button>
+          <template v-else>
+            <button
+              v-if="!profile.is_blocked"
+              type="button"
+              class="zuno-vbtn mn-text"
+              :class="{ primary: !profile.is_following }"
+              :disabled="followBusy"
+              @click="emit('toggleFollow')"
+            >
+              {{ profile.is_following ? 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ' : 'ᠳᠠᠭᠠᠬᠤ' }}
+            </button>
+
+            <button
+              type="button"
+              class="zuno-vbtn mn-text"
+              :class="{ danger: !profile.is_blocked }"
+              :disabled="followBusy"
+              @click="emit('toggleBlock')"
+            >
+              {{ profile.is_blocked ? 'ᠬᠣᠷᠢᠭ ᠲᠠᠢᠯᠬᠤ' : 'ᠬᠣᠷᠢᠭᠯᠠᠬᠤ' }}
+            </button>
+
+            <button
+              type="button"
+              class="zuno-icon-btn bordered"
+              title="Report user"
+              @click="emit('reportUser')"
+            >
+              ⚑
+            </button>
+          </template>
+        </div>
       </div>
 
       <div class="zuno-profile-identity">
@@ -81,6 +112,10 @@ function isMongolian(text: string): boolean {
         </h2>
         <span class="zuno-post-handle">@{{ profile.username }}</span>
       </div>
+
+      <p v-if="profile.is_blocked && !isOwnProfile" class="zuno-profile-bio mn-text">
+        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
+      </p>
 
       <p
         v-if="profile.bio"
@@ -167,9 +202,14 @@ function isMongolian(text: string): boolean {
         :post="p"
         :current-user-id="currentUserId"
         @open-post="emit('openPost', $event)"
+        @open-post-by-id="emit('openPostById', $event)"
         @open-profile="emit('openProfile', $event)"
+        @open-hashtag="emit('openHashtag', $event)"
         @toggle-like="emit('toggleLike', $event)"
+        @toggle-repost="emit('toggleRepost', $event)"
+        @quote="emit('quotePost', $event)"
         @reply="emit('reply', $event)"
+        @report="emit('reportPost', $event)"
         @delete="emit('deletePost', $event)"
         @open-lightbox="emit('openLightbox', $event)"
       />

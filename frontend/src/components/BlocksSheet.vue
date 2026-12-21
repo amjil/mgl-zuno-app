@@ -1,0 +1,62 @@
+<script setup lang="ts">
+import type { BlockedUser } from '../api/zuno';
+
+defineProps<{
+  items: BlockedUser[];
+  loading: boolean;
+  busyId: string;
+}>();
+
+const emit = defineEmits<{
+  close: [];
+  unblock: [user: BlockedUser];
+}>();
+
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
+</script>
+
+<template>
+  <div class="zuno-sheet-backdrop" @click.self="emit('close')">
+    <section class="zuno-sheet-panel" role="dialog" aria-modal="true">
+      <header class="zuno-sheet-title-col">
+        <h3 class="zuno-sheet-title mn-text">ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢᠳ</h3>
+      </header>
+
+      <div class="zuno-sheet-fields" data-mn-scroll-x>
+        <div v-if="loading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
+        <div v-else-if="items.length === 0" class="zuno-empty-card mn-text">ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠦᠭᠡᠢ</div>
+
+        <article v-for="u in items" :key="u.user_id" class="zuno-block-card">
+          <div class="zuno-post-avatar">
+            <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
+            <span v-else>{{ Array.from((u.display_name || u.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+          </div>
+          <span
+            class="zuno-post-author"
+            :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'"
+          >
+            {{ u.display_name || u.username }}
+          </span>
+          <span class="zuno-post-handle">@{{ u.username }}</span>
+
+          <button
+            type="button"
+            class="zuno-vbtn mn-text zuno-unblock-btn"
+            :disabled="busyId === u.user_id"
+            @click="emit('unblock', u)"
+          >
+            ᠬᠣᠷᠢᠭ ᠲᠠᠢᠯᠬᠤ
+          </button>
+        </article>
+      </div>
+
+      <div class="zuno-sheet-actions">
+        <button type="button" class="zuno-sheet-btn mn-text" @click="emit('close')">
+          ᠬᠠᠭᠠᠬᠤ
+        </button>
+      </div>
+    </section>
+  </div>
+</template>
