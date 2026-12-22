@@ -95,7 +95,7 @@ func Load() (Config, error) {
 		MessagingEndpoint:        strings.TrimRight(getEnv("MGL_MESSAGING_ENDPOINT", "http://127.0.0.1:4003"), "/"),
 		MessagingAuthzSecret:     strings.TrimSpace(os.Getenv("MGL_MESSAGING_AUTHZ_SECRET")),
 		MessagingAuthzTTL:        getEnvDuration("MGL_MESSAGING_AUTHZ_TTL", 5*time.Minute),
-		MaxGroupsPerUser:         getEnvNonNegativeInt("MAX_GROUPS_PER_USER", 3),
+		MaxGroupsPerUser:         getEnvNonNegativeInt("MAX_GROUPS_PER_USER", 0),
 		MaxGroupMembers:          getEnvPositiveInt("MAX_GROUP_MEMBERS", 50),
 	}
 

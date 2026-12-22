@@ -310,14 +310,15 @@ onMounted(async () => {
       </div>
 
       <button
+        v-if="groupQuota && groupQuota.max_groups > 0"
         type="button"
         class="zuno-vbtn primary mn-text zuno-new-group-btn"
-        :disabled="groupQuota !== null && !groupQuota.can_create"
-        :title="groupQuota ? `Groups created: ${groupQuota.used}/${groupQuota.max_groups}` : 'Create group'"
+        :disabled="!groupQuota.can_create"
+        :title="`Groups created: ${groupQuota.used}/${groupQuota.max_groups}`"
         @click="createGroupOpen = true"
       >
         <span>+ ᠪᠦᠯᠦᠭ</span>
-        <span v-if="groupQuota" class="zuno-quota-pill">
+        <span class="zuno-quota-pill">
           {{ groupQuota.used }}/{{ groupQuota.max_groups }}
         </span>
       </button>
