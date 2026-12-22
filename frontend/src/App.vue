@@ -34,9 +34,17 @@ import SettingsView from './components/SettingsView.vue';
 import MessagesView from './components/MessagesView.vue';
 import NotificationDrawer from './components/NotificationDrawer.vue';
 import { copyText } from './utils/clipboard';
+import { usePwa } from './composables/usePwa';
+import {
+  clearAuthenticatedFeedCaches,
+  loadFeedCache,
+  saveFeedCache,
+} from './utils/offlineCache';
 
 const auth = useAuth();
 const api = new ZunoApiClient(auth.getOptionalAccessToken);
+const pwa = usePwa();
+const composeInitialText = ref('');
 
 const activeView = ref<NavTab>('explore');
 const feedItems = ref<PostItem[]>([]);
@@ -193,8 +201,20 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
     feedItems.value = reset ? res.items : [...feedItems.value, ...res.items];
     feedCursor.value = res.nextCursor;
     feedHasMore.value = res.hasMore;
+    if (reset) {
+      saveFeedCache(auth.user.value?.user_id, kind, res.items);
+    }
   } catch (err) {
     if (seq !== viewSeq) return;
+    if (reset) {
+      const cached = loadFeedCache(auth.user.value?.user_id, kind);
+      if (cached.length > 0) {
+        feedItems.value = cached;
+        feedHasMore.value = false;
+        showToast('Offline: showing cached posts');
+        return;
+      }
+    }
     showError(err);
   } finally {
     if (seq === viewSeq) {
@@ -381,6 +401,9 @@ async function loadMoreHashtagPosts(): Promise<void> {
 function toggleTheme(): void {
   theme.value = theme.value === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = theme.value;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', theme.value === 'dark' ? '#0f192d' : '#e4edf8');
   try {
     localStorage.setItem('zuno_theme', theme.value);
   } catch {
@@ -545,6 +568,7 @@ function openCompose(opts?: {
   quotePost?: PostItem | null;
   editPost?: PostItem | null;
   externalRef?: ExternalRef | null;
+  initialText?: string;
 }): void {
   if (!auth.user.value) {
     auth.login();
@@ -554,6 +578,7 @@ function openCompose(opts?: {
   composeQuoteTarget.value = opts?.quotePost ?? null;
   composeEditTarget.value = opts?.editPost ?? null;
   composeExternalRef.value = opts?.externalRef ?? null;
+  composeInitialText.value = opts?.initialText ?? '';
   composeOpen.value = true;
 }
 
@@ -563,6 +588,7 @@ function closeCompose(): void {
   composeQuoteTarget.value = null;
   composeEditTarget.value = null;
   composeExternalRef.value = null;
+  composeInitialText.value = '';
 }
 
 function syncPostAcrossLists(postId: string, updater: (p: PostItem) => PostItem): void {
@@ -985,6 +1011,7 @@ async function handleLogout(): Promise<void> {
   deleteCandidate.value = null;
   lightbox.value = null;
   messagePeerUserId.value = '';
+  clearAuthenticatedFeedCaches();
   await auth.logout();
   pushPath('/explore');
   await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
@@ -1085,18 +1112,43 @@ onMounted(async () => {
   await auth.init();
   const params = new URLSearchParams(window.location.search);
   const shareApp = params.get('share_app');
-  const shareUrl = params.get('share_url');
+  const shareUrl = params.get('share_url')?.trim() || '';
+  const shareTitle = params.get('share_title')?.trim() || '';
+  const shareText = params.get('share_text')?.trim() || '';
+  const wantCompose = params.get('compose') === '1';
+
   await routeFromLocation();
+
   if (shareApp === 'nomio' && shareUrl) {
     openCompose({
       externalRef: {
         source_app: 'nomio',
         source_content_id: params.get('share_id') || '',
         source_url: shareUrl,
-        title: params.get('share_title') || undefined,
+        title: shareTitle || undefined,
         excerpt: params.get('share_excerpt') || undefined,
       },
     });
+    window.history.replaceState({}, '', window.location.pathname);
+  } else if (shareUrl || shareText || shareTitle) {
+    const isNomioUrl = /^https?:\/\/[^/]*nomio\.amjil\.net\//i.test(shareUrl);
+    if (isNomioUrl) {
+      openCompose({
+        initialText: shareText,
+        externalRef: {
+          source_app: 'nomio',
+          source_content_id: '',
+          source_url: shareUrl,
+          title: shareTitle || undefined,
+        },
+      });
+    } else {
+      const merged = [shareTitle, shareText, shareUrl].filter(Boolean).join('\n');
+      openCompose({ initialText: merged });
+    }
+    window.history.replaceState({}, '', window.location.pathname);
+  } else if (wantCompose && auth.user.value) {
+    openCompose();
     window.history.replaceState({}, '', window.location.pathname);
   }
 });
@@ -1514,7 +1566,11 @@ onBeforeUnmount(() => {
           v-else-if="activeView === 'settings' && auth.user.value"
           :user="auth.user.value"
           :theme="theme"
+          :can-install="pwa.canInstall.value"
+          :is-standalone="pwa.isStandalone.value"
+          :is-ios-safari="pwa.isIosSafari.value"
           @toggle-theme="toggleTheme"
+          @install-app="pwa.installApp"
           @edit-profile="editProfileOpen = true"
           @open-blocks="openBlocksSheet"
           @open-mutes="openMutesSheet"
@@ -1553,6 +1609,7 @@ onBeforeUnmount(() => {
       :quote-post="composeQuoteTarget"
       :edit-post="composeEditTarget"
       :initial-external-ref="composeExternalRef"
+      :initial-text="composeInitialText"
       :get-optional-token="auth.getOptionalAccessToken"
       :submit-post="handleSubmitPost"
       @close="closeCompose"
@@ -1682,6 +1739,22 @@ onBeforeUnmount(() => {
         @click="lightbox.index += 1"
       >
         ›
+      </button>
+    </div>
+
+    <!-- Offline indicator -->
+    <div v-if="!pwa.isOnline.value" class="zuno-pwa-banner is-offline" role="status">
+      <span>Offline · ᠰᠦᠯᠵᠢᠶ᠎ᠡ ᠲᠠᠰᠤᠷᠠᠭᠰᠠᠨ</span>
+    </div>
+
+    <!-- New Service Worker version available -->
+    <div v-else-if="pwa.needRefresh.value" class="zuno-pwa-banner" role="status">
+      <span>New version ready</span>
+      <button type="button" class="zuno-pwa-btn primary" @click="pwa.applyUpdate">
+        Reload
+      </button>
+      <button type="button" class="zuno-pwa-btn" @click="pwa.dismissUpdate">
+        ×
       </button>
     </div>
   </Teleport>

@@ -4,10 +4,14 @@ import type { UserProfile } from '../api/zuno';
 defineProps<{
   user: UserProfile;
   theme: 'light' | 'dark';
+  canInstall: boolean;
+  isStandalone: boolean;
+  isIosSafari: boolean;
 }>();
 
 const emit = defineEmits<{
   toggleTheme: [];
+  installApp: [];
   editProfile: [];
   openBlocks: [];
   openMutes: [];
@@ -23,6 +27,21 @@ const emit = defineEmits<{
     <button type="button" class="zuno-vbtn primary mn-text" @click="emit('toggleTheme')">
       {{ theme === 'dark' ? 'ᠭᠡᠷᠡᠯᠲᠦ ᠭᠣᠷᠢᠮ' : 'ᠬᠠᠷᠠᠩᠭᠤᠢ ᠭᠣᠷᠢᠮ' }}
     </button>
+  </section>
+
+  <section v-if="!isStandalone && (canInstall || isIosSafari)" class="zuno-settings-card">
+    <h3 class="zuno-trending-title mn-text">PWA ᠰᠠᠭᠤᠯᠭᠠᠬᠤ</h3>
+    <button
+      v-if="canInstall"
+      type="button"
+      class="zuno-vbtn primary mn-text"
+      @click="emit('installApp')"
+    >
+      ᠠᠫᠫ ᠰᠠᠭᠤᠯᠭᠠᠬᠤ
+    </button>
+    <p v-else class="zuno-report-desc mn-text">
+      Safari · Share → Add to Home Screen
+    </p>
   </section>
 
   <section class="zuno-settings-card">

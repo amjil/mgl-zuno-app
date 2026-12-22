@@ -17,6 +17,7 @@ const props = defineProps<{
   quotePost?: PostItem | null;
   editPost?: PostItem | null;
   initialExternalRef?: ExternalRef | null;
+  initialText?: string;
   getOptionalToken: () => Promise<string | null>;
   submitPost: (payload: {
     content: string;
@@ -41,7 +42,7 @@ function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-const content = ref(props.editPost?.content || '');
+const content = ref(props.editPost?.content || props.initialText || '');
 const visibility = ref<PostVisibility>(props.editPost?.visibility || 'public');
 const images = ref<PendingImage[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
