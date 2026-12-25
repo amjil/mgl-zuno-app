@@ -35,6 +35,7 @@ import SettingsView from './components/SettingsView.vue';
 import MessagesView from './components/MessagesView.vue';
 import NotificationDrawer from './components/NotificationDrawer.vue';
 import { copyText } from './utils/clipboard';
+import { attachPullRightRefresh } from 'mgl-common-ui';
 import { usePwa } from './composables/usePwa';
 import {
   clearAuthenticatedFeedCaches,
@@ -168,6 +169,51 @@ function handleBack(): void {
   }
   handleNavigate(auth.user.value ? 'following' : 'explore');
 }
+
+const streamRef = ref<HTMLElement | null>(null);
+
+const canPullRefresh = computed(
+  () =>
+    activeView.value === 'explore' ||
+    activeView.value === 'following' ||
+    activeView.value === 'hashtag' ||
+    activeView.value === 'post' ||
+    activeView.value === 'profile' ||
+    activeView.value === 'bookmarks',
+);
+
+async function refreshCurrentView(): Promise<void> {
+  if (activeView.value === 'explore') {
+    await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
+  } else if (activeView.value === 'following') {
+    await loadFeed('following', true);
+  } else if (activeView.value === 'bookmarks') {
+    await loadBookmarks(true);
+  } else if (activeView.value === 'hashtag' && activeHashtagName.value) {
+    await openHashtag(activeHashtagName.value, false);
+  } else if (activeView.value === 'post' && detailPost.value) {
+    await openPostDetail(detailPost.value.post_id, false);
+  } else if (activeView.value === 'profile' && profileIdentifier.value) {
+    if (profileTab.value === 'posts') {
+      await openProfile(profileIdentifier.value, false);
+    } else {
+      await loadProfileTab(profileTab.value, true);
+    }
+  }
+}
+
+watch(
+  streamRef,
+  (el, _prev, onCleanup) => {
+    if (!el) return;
+    const ptr = attachPullRightRefresh(el, {
+      enabled: () => canPullRefresh.value,
+      onRefresh: refreshCurrentView,
+    });
+    onCleanup(() => ptr.destroy());
+  },
+  { flush: 'post' },
+);
 
 const LAST_PATH_KEY = 'zuno_last_path';
 
@@ -1319,7 +1365,7 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- Main vertical-lr horizontal scrolling reading surface -->
-    <main class="mn-surface zuno-stream" data-mn-drag>
+    <main ref="streamRef" class="mn-surface zuno-stream" data-mn-drag>
       <div class="mn-surface-inner mn-columns zuno-stream-inner">
         <!-- Explore / Following Feed -->
         <template v-if="activeView === 'explore' || activeView === 'following'">

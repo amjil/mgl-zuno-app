@@ -21,6 +21,30 @@ declare module 'mgl-common-ui' {
     select: HTMLSelectElement,
     options?: { portal?: boolean },
   ): MnSelectApi;
+
+  export interface MnPullRefreshApi {
+    setEnabled(enabled: boolean): void;
+    destroy(): void;
+  }
+
+  export interface MnPullRefreshOptions {
+    onRefresh: () => Promise<void> | void;
+    content?: HTMLElement | null;
+    enabled?: boolean | (() => boolean);
+    threshold?: number;
+    maxPull?: number;
+    holdDistance?: number;
+    labels?: {
+      pull?: string;
+      release?: string;
+      refreshing?: string;
+    };
+  }
+
+  export function attachPullRightRefresh(
+    surface: HTMLElement,
+    options: MnPullRefreshOptions,
+  ): MnPullRefreshApi;
 }
 
 declare module 'mgl-web-ime' {
