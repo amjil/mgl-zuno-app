@@ -19,6 +19,7 @@ const props = defineProps<{
   activeTab: NavTab;
   user: UserProfile | null;
   unreadCount?: number;
+  unreadMessages?: number;
 }>();
 
 const emit = defineEmits<{
@@ -32,6 +33,12 @@ const emit = defineEmits<{
 
 const unreadLabel = computed(() => {
   const n = props.unreadCount ?? 0;
+  if (n <= 0) return '';
+  return n > 99 ? '99+' : String(n);
+});
+
+const unreadMessagesLabel = computed(() => {
+  const n = props.unreadMessages ?? 0;
   if (n <= 0) return '';
   return n > 99 ? '99+' : String(n);
 });
@@ -98,6 +105,7 @@ const unreadLabel = computed(() => {
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
+        <span v-if="unreadMessagesLabel" class="zuno-rail-badge is-msg">{{ unreadMessagesLabel }}</span>
       </button>
 
       <button

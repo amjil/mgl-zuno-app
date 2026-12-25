@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useWebPush } from './composables/useWebPush';
 import { useAuth } from './composables/useAuth';
 import { useNotifications } from './composables/useNotifications';
+import { useZunoChat } from './composables/useZunoChat';
 import type { NotificationItem } from './api/notifications';
 import {
   ZunoApiClient,
@@ -146,6 +147,19 @@ const notif = useNotifications({
   user: auth.user,
   getAccessToken: auth.getOptionalAccessToken,
   onIncoming: (title, body) => showToast(body ? `${title} — ${body}` : title),
+});
+const isOnMessagesPage = computed(() => activeView.value === 'messages');
+
+const chat = useZunoChat({
+  api,
+  user: auth.user,
+  getOptionalToken: auth.getOptionalAccessToken,
+  isOnMessagesPage,
+  onIncomingMessage: (msg) => {
+    const rawText = typeof msg.content?.text === 'string' ? msg.content.text.trim() : '';
+    const preview = rawText ? Array.from(rawText).slice(0, 36).join('') : '';
+    showToast(preview ? `ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ — ${preview}` : 'ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ');
+  },
 });
 const messagePeerUserId = ref('');
 let viewSeq = 0;
@@ -1143,9 +1157,9 @@ function onServiceWorkerMessage(event: MessageEvent): void {
   void navigateByPath(data.url || '/');
 }
 
-// Keep OS PWA app icon badge synchronized with totalUnread
+// Keep OS PWA app icon badge synchronized with notification + chat unread
 watch(
-  () => notif.totalUnread.value,
+  () => notif.totalUnread.value + chat.totalUnread.value,
   (count) => {
     postToServiceWorker({ type: count > 0 ? 'SET_BADGE' : 'CLEAR_BADGE', count });
   },
@@ -1348,6 +1362,7 @@ onBeforeUnmount(() => {
       :active-tab="activeView"
       :user="auth.user.value"
       :unread-count="notif.totalUnread.value"
+      :unread-messages="chat.totalUnread.value"
       @navigate="handleNavigate"
       @compose="openCompose()"
       @open-notifications="openNotifications"
@@ -1373,8 +1388,8 @@ onBeforeUnmount(() => {
     <MessagesView
       v-if="activeView === 'messages' && auth.user.value"
       :api="api"
+      :chat="chat"
       :current-user="auth.user.value"
-      :get-optional-token="auth.getOptionalAccessToken"
       :initial-peer-user-id="messagePeerUserId"
       @open-post-by-id="openPostDetail($event)"
       @open-profile="openProfile($event)"

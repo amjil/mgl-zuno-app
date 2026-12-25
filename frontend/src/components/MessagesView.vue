@@ -1,24 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import {
-  useMessaging,
-  type Conversation,
-  type MemberRole,
-  type UIMessage,
-} from '@mgl-messaging';
+import type { Conversation, MemberRole, UIMessage } from '@mgl-messaging';
 import type { GroupInfo, GroupQuota, UserProfile, ZunoApiClient } from '../api/zuno';
+import type { ZunoChatController } from '../composables/useZunoChat';
 import VerticalTextInput from './VerticalTextInput.vue';
 import CreateGroupSheet from './CreateGroupSheet.vue';
 import GroupMembersSheet from './GroupMembersSheet.vue';
 import AvatarInitial from './AvatarInitial.vue';
-import { MESSAGING_BASE } from '../config/endpoints';
 
 const AVATAR_PALETTE = ['#2563eb', '#4f46e5', '#0284c7', '#7c3aed', '#0d9488'];
 
 const props = defineProps<{
   api: ZunoApiClient;
+  chat: ZunoChatController;
   currentUser: UserProfile;
-  getOptionalToken: () => Promise<string | null>;
   initialPeerUserId?: string;
 }>();
 
@@ -31,6 +26,9 @@ const emit = defineEmits<{
 const activeConvId = ref('');
 const convFilter = ref<'all' | 'direct' | 'group'>('all');
 const mobileShowChat = ref(false);
+const isMobileViewport = ref(
+  typeof window !== 'undefined' ? window.innerWidth <= 768 : false,
+);
 const peerByConv = reactive<Record<string, UserProfile>>({});
 const usersById = reactive<Record<string, UserProfile>>({
   [props.currentUser.user_id]: props.currentUser,
@@ -49,6 +47,8 @@ const composerInputRef = ref<InstanceType<typeof VerticalTextInput> | null>(null
 // Collapse the composer by default on mobile; desktop CSS keeps it expanded
 const composerCollapsed = ref(true);
 const hasDraft = computed(() => draft.value.trim().length > 0);
+const msgApi = computed(() => props.chat.messaging.value);
+const unreadByConv = computed(() => props.chat.unreadByConv.value);
 
 function collapseComposer(): void {
   composerInputRef.value?.hideKeyboard();
@@ -69,6 +69,10 @@ function handleMobileBack(): void {
   mobileShowChat.value = false;
 }
 
+function onViewportResize(): void {
+  isMobileViewport.value = window.innerWidth <= 768;
+}
+
 watch(
   mobileShowChat,
   (open) => {
@@ -79,7 +83,18 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => [activeConvId.value, mobileShowChat.value, isMobileViewport.value] as const,
+  ([convId, showChat, isMobile]) => {
+    const viewing = !isMobile || showChat ? convId : '';
+    props.chat.setViewingConversation(viewing);
+  },
+  { immediate: true },
+);
+
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', onViewportResize);
+  props.chat.setViewingConversation('');
   if (typeof document !== 'undefined') {
     document.documentElement.classList.remove('zuno-dm-chat-open');
   }
@@ -90,42 +105,19 @@ let hasMoreOlder = true;
 let lastTailMsgId = '';
 let lastMsgLen = 0;
 
-const messaging = useMessaging({
-  baseUrl: MESSAGING_BASE,
-  appKey: 'zuno',
-  currentUserId: props.currentUser.user_id,
-  getToken: async () => (await props.getOptionalToken()) ?? '',
-  getAuthzToken: async (req) => {
-    if (req.action === 'direct.create' && req.targetUserId) {
-      const res = await props.api.mintMessagingAuthz({
-        action: 'direct.create',
-        target_user_id: req.targetUserId,
-      });
-      return res.token;
-    }
-    if (req.action === 'message.send' && req.conversationId) {
-      const conv = messaging.conversations.value.find((c) => c.conversation_id === req.conversationId);
-      if (conv?.conversation_type === 'group') return undefined;
-      const res = await props.api.mintMessagingAuthz({
-        action: 'direct.send',
-        conversation_id: req.conversationId,
-      });
-      return res.token;
-    }
-    return undefined;
-  },
-});
-
-const chatConversations = computed(() =>
-  messaging.conversations.value.filter((c: Conversation) => {
+const chatConversations = computed(() => {
+  const list = msgApi.value?.conversations.value ?? [];
+  return list.filter((c: Conversation) => {
     if (c.conversation_type !== 'direct' && c.conversation_type !== 'group') return false;
     if (convFilter.value === 'all') return true;
     return c.conversation_type === convFilter.value;
-  }),
-);
+  });
+});
 
 const activeConv = computed<Conversation | null>(
-  () => messaging.conversations.value.find((c) => c.conversation_id === activeConvId.value) ?? null,
+  () =>
+    msgApi.value?.conversations.value.find((c) => c.conversation_id === activeConvId.value) ??
+    null,
 );
 
 const isActiveGroup = computed(() => activeConv.value?.conversation_type === 'group');
@@ -135,20 +127,26 @@ const activePeer = computed<UserProfile | null>(() =>
 );
 
 const activeMessages = computed<UIMessage[]>(() =>
-  activeConvId.value ? (messaging.messagesByConv[activeConvId.value] ?? []) : [],
+  activeConvId.value && msgApi.value
+    ? (msgApi.value.messagesByConv[activeConvId.value] ?? [])
+    : [],
 );
 
 const activeMembers = computed(() =>
-  activeConvId.value ? (messaging.membersByConv[activeConvId.value] ?? []) : [],
+  activeConvId.value && msgApi.value
+    ? (msgApi.value.membersByConv[activeConvId.value] ?? [])
+    : [],
 );
 
 const activeMyRole = computed<MemberRole | null>(() =>
-  activeConvId.value ? messaging.getMyRole(activeConvId.value) : null,
+  activeConvId.value && msgApi.value ? msgApi.value.getMyRole(activeConvId.value) : null,
 );
 
 const isActiveGroupCreator = computed(() =>
   Boolean(activeConvId.value && createdGroupsByConv[activeConvId.value]),
 );
+
+const connectionState = computed(() => msgApi.value?.connectionState.value ?? 'disconnected');
 
 interface DayGroup {
   key: string;
@@ -224,13 +222,14 @@ function scrollToLatest(smooth = false): void {
 async function handleTimelineScroll(): Promise<void> {
   const el = timelineRef.value;
   const convId = activeConvId.value;
-  if (!el || !convId || loadingOlder || !hasMoreOlder) return;
+  const m = msgApi.value;
+  if (!el || !convId || !m || loadingOlder || !hasMoreOlder) return;
   if (el.scrollLeft < 80 && activeMessages.value.length > 0) {
     loadingOlder = true;
     const prevWidth = el.scrollWidth;
     const prevLeft = el.scrollLeft;
     try {
-      const more = await messaging.loadOlderMessages(convId, 50);
+      const more = await m.loadOlderMessages(convId, 50);
       if (activeConvId.value !== convId) return;
       hasMoreOlder = more;
       await nextTick();
@@ -269,10 +268,11 @@ async function refreshGroupMeta(): Promise<void> {
 }
 
 async function resolveConversationPeer(conv: Conversation): Promise<void> {
-  if (conv.conversation_type !== 'direct' || peerByConv[conv.conversation_id]) return;
+  const m = msgApi.value;
+  if (!m || conv.conversation_type !== 'direct' || peerByConv[conv.conversation_id]) return;
   try {
-    const members = await messaging.loadMembers(conv.conversation_id);
-    const other = members.find((m) => m.user_id !== props.currentUser.user_id);
+    const members = await m.loadMembers(conv.conversation_id);
+    const other = members.find((item) => item.user_id !== props.currentUser.user_id);
     if (!other) return;
     const profile = await ensureUserProfile(other.user_id);
     if (profile) peerByConv[conv.conversation_id] = profile;
@@ -290,6 +290,8 @@ function conversationLabel(conv: Conversation): string {
 }
 
 async function selectConversation(convId: string, openOnMobile = true): Promise<void> {
+  const m = msgApi.value;
+  if (!m) return;
   if (convId !== activeConvId.value) {
     composerInputRef.value?.hideKeyboard();
     composerCollapsed.value = true;
@@ -298,20 +300,25 @@ async function selectConversation(convId: string, openOnMobile = true): Promise<
   hasMoreOlder = true;
   membersOpen.value = false;
   if (openOnMobile) mobileShowChat.value = true;
-  await messaging.openConversation(convId, 50);
-  const conv = messaging.conversations.value.find((c) => c.conversation_id === convId);
+  await m.openConversation(convId, 50);
+  if (!isMobileViewport.value || mobileShowChat.value) {
+    props.chat.markConversationRead(convId);
+  }
+  const conv = m.conversations.value.find((c) => c.conversation_id === convId);
   if (conv?.conversation_type === 'group') {
-    const list = await messaging.loadMembers(convId).catch(() => []);
-    for (const m of list) void ensureUserProfile(m.user_id);
+    const list = await m.loadMembers(convId).catch(() => []);
+    for (const item of list) void ensureUserProfile(item.user_id);
   }
   await nextTick();
   scrollToLatest(false);
 }
 
 async function openDirectWithUser(targetUserId: string): Promise<void> {
+  const m = msgApi.value;
+  if (!m) return;
   try {
-    const res = await messaging.client.createDirect(targetUserId, 'shared');
-    await messaging.refreshConversations();
+    const res = await m.client.createDirect(targetUserId, 'shared');
+    await m.refreshConversations();
     const peer = await ensureUserProfile(targetUserId);
     if (peer) peerByConv[res.conversation_id] = peer;
     await selectConversation(res.conversation_id, true);
@@ -321,39 +328,46 @@ async function openDirectWithUser(targetUserId: string): Promise<void> {
 }
 
 async function handleGroupCreated(created: GroupInfo): Promise<void> {
+  const m = msgApi.value;
   createGroupOpen.value = false;
-  await Promise.all([messaging.refreshConversations(), refreshGroupMeta()]);
+  if (m) await Promise.all([m.refreshConversations(), refreshGroupMeta()]);
   await selectConversation(created.conversation_id, true);
 }
 
 async function handleOpenMembers(): Promise<void> {
-  if (!activeConvId.value || !isActiveGroup.value) return;
+  const m = msgApi.value;
+  if (!m || !activeConvId.value || !isActiveGroup.value) return;
   membersOpen.value = true;
-  const list = await messaging.loadMembers(activeConvId.value).catch(() => []);
-  for (const m of list) void ensureUserProfile(m.user_id);
+  const list = await m.loadMembers(activeConvId.value).catch(() => []);
+  for (const item of list) void ensureUserProfile(item.user_id);
 }
 
 async function handleAddMembers(userIds: string[]): Promise<void> {
-  if (!activeConvId.value) return;
-  await messaging.addMembers(activeConvId.value, userIds);
+  const m = msgApi.value;
+  if (!m || !activeConvId.value) return;
+  await m.addMembers(activeConvId.value, userIds);
   for (const uid of userIds) void ensureUserProfile(uid);
 }
 
 async function handleRemoveMember(userId: string): Promise<void> {
-  if (!activeConvId.value) return;
-  await messaging.removeMember(activeConvId.value, userId);
+  const m = msgApi.value;
+  if (!m || !activeConvId.value) return;
+  await m.removeMember(activeConvId.value, userId);
 }
 
 async function handleUpdateRole(userId: string, role: MemberRole): Promise<void> {
-  if (!activeConvId.value) return;
-  await messaging.updateMemberRole(activeConvId.value, userId, role);
+  const m = msgApi.value;
+  if (!m || !activeConvId.value) return;
+  await m.updateMemberRole(activeConvId.value, userId, role);
 }
 
 async function handleLeaveGroup(): Promise<void> {
-  if (!activeConvId.value) return;
+  const m = msgApi.value;
+  if (!m || !activeConvId.value) return;
   const leavingId = activeConvId.value;
-  await messaging.leaveConversation(leavingId);
-  const nextId = chatConversations.value.find((c) => c.conversation_id !== leavingId)?.conversation_id ?? '';
+  await m.leaveConversation(leavingId);
+  const nextId =
+    chatConversations.value.find((c) => c.conversation_id !== leavingId)?.conversation_id ?? '';
   if (nextId) await selectConversation(nextId, false);
   else {
     activeConvId.value = '';
@@ -362,10 +376,11 @@ async function handleLeaveGroup(): Promise<void> {
 }
 
 async function handleDissolveGroup(): Promise<void> {
-  if (!activeConvId.value) return;
+  const m = msgApi.value;
+  if (!m || !activeConvId.value) return;
   const targetId = activeConvId.value;
   await props.api.dissolveGroup(targetId);
-  await Promise.all([messaging.refreshConversations(), refreshGroupMeta()]);
+  await Promise.all([m.refreshConversations(), refreshGroupMeta()]);
   const nextId = chatConversations.value[0]?.conversation_id ?? '';
   if (nextId) await selectConversation(nextId, false);
   else {
@@ -375,12 +390,13 @@ async function handleDissolveGroup(): Promise<void> {
 }
 
 async function handleSend(): Promise<void> {
+  const m = msgApi.value;
   await composerInputRef.value?.commitPending();
   const text = draft.value.trim();
-  if (!activeConvId.value || !text || sending.value) return;
+  if (!m || !activeConvId.value || !text || sending.value) return;
   sending.value = true;
   try {
-    await messaging.sendText(activeConvId.value, text);
+    await m.sendText(activeConvId.value, text);
     draft.value = '';
     await nextTick();
     scrollToLatest(true);
@@ -389,6 +405,10 @@ async function handleSend(): Promise<void> {
   } finally {
     sending.value = false;
   }
+}
+
+function handleRetry(clientMessageId: string): void {
+  void msgApi.value?.retryMessage(clientMessageId);
 }
 
 function parseSharedPost(msg: UIMessage): { postId: string; author: string; excerpt: string } | null {
@@ -404,7 +424,7 @@ function parseSharedPost(msg: UIMessage): { postId: string; author: string; exce
 }
 
 watch(
-  () => messaging.conversations.value,
+  () => msgApi.value?.conversations.value ?? [],
   (list) => {
     for (const c of list) void resolveConversationPeer(c);
   },
@@ -422,10 +442,14 @@ watch(
     lastMsgLen = nextLen;
     lastTailMsgId = nextTail;
 
-    for (const m of activeMessages.value) {
-      if (m.sender_id && !usersById[m.sender_id]) {
-        void ensureUserProfile(m.sender_id);
+    for (const item of activeMessages.value) {
+      if (item.sender_id && !usersById[item.sender_id]) {
+        void ensureUserProfile(item.sender_id);
       }
+    }
+
+    if (activeConvId.value && (!isMobileViewport.value || mobileShowChat.value)) {
+      props.chat.markConversationRead(activeConvId.value);
     }
 
     const el = timelineRef.value;
@@ -455,10 +479,11 @@ watch(
 );
 
 onMounted(async () => {
-  await Promise.all([messaging.start(), refreshGroupMeta()]);
+  window.addEventListener('resize', onViewportResize);
+  await Promise.all([props.chat.ensureStarted(), refreshGroupMeta()]);
   if (props.initialPeerUserId) {
     await openDirectWithUser(props.initialPeerUserId);
-  } else if (chatConversations.value.length > 0) {
+  } else if (chatConversations.value.length > 0 && !isMobileViewport.value) {
     await selectConversation(chatConversations.value[0].conversation_id, false);
   }
 });
@@ -522,7 +547,10 @@ onMounted(async () => {
           :key="conv.conversation_id"
           type="button"
           class="zuno-dm-item"
-          :class="{ active: conv.conversation_id === activeConvId }"
+          :class="{
+            active: conv.conversation_id === activeConvId,
+            unread: (unreadByConv[conv.conversation_id] ?? 0) > 0,
+          }"
           @click="selectConversation(conv.conversation_id, true)"
         >
           <span
@@ -558,6 +586,12 @@ onMounted(async () => {
             :class="{ 'mn-text is-mn-handle': isMongolian(peerByConv[conv.conversation_id].username) }"
           >
             @{{ peerByConv[conv.conversation_id].username }}
+          </span>
+          <span
+            v-if="(unreadByConv[conv.conversation_id] ?? 0) > 0"
+            class="zuno-dm-unread-badge"
+          >
+            {{ unreadByConv[conv.conversation_id] > 99 ? '99+' : unreadByConv[conv.conversation_id] }}
           </span>
         </button>
       </div>
@@ -609,8 +643,8 @@ onMounted(async () => {
 
           <span
             class="zuno-dm-conn-dot"
-            :class="messaging.connectionState.value"
-            :title="messaging.connectionState.value"
+            :class="connectionState"
+            :title="connectionState"
           />
 
           <button
@@ -755,7 +789,7 @@ onMounted(async () => {
                       v-else-if="msg.delivery_status === 'failed' && msg.client_message_id"
                       type="button"
                       class="zuno-icon-btn bordered"
-                      @click="messaging.retryMessage(msg.client_message_id)"
+                      @click="handleRetry(msg.client_message_id)"
                     >
                       Retry
                     </button>

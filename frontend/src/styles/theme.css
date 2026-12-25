@@ -3607,3 +3607,47 @@ a:focus-visible {
   font-family: var(--mn-font-script);
   font-size: 13px;
 }
+
+/* Unread chat badges on NavRail & conversation items */
+.zuno-rail-badge.is-msg {
+  background: var(--mn-accent);
+}
+
+.zuno-dm-item.unread {
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+.zuno-dm-unread-badge {
+  writing-mode: horizontal-tb;
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.28rem;
+  border-radius: 999px;
+  background: var(--mn-accent);
+  color: #ffffff;
+  font-family: var(--mn-font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+/* Fix mobile chat floating back/members dark-mode specificity & top-left avatar overlap */
+@media (max-width: 768px) {
+  [data-theme="dark"] .zuno-dm-shell.is-mobile-chat .zuno-dm-float-back,
+  [data-theme="dark"] .zuno-dm-shell.is-mobile-chat .zuno-dm-float-members {
+    background: rgba(19, 31, 53, 0.88);
+    border-color: var(--mn-line-strong);
+    color: var(--mn-text);
+  }
+
+  /* Reserve top clearance (padding-inline-start in vertical-lr) so scrolled messages never slide under the back button */
+  .zuno-dm-shell.is-mobile-chat .zuno-dm-timeline-inner {
+    padding-block-start: 0.75rem;
+    padding-inline-start: calc(3.5rem + var(--mn-safe-top, 0px));
+  }
+}
