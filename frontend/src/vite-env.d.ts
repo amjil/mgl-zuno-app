@@ -41,12 +41,14 @@ declare module 'mgl-web-ime' {
       mode: 'mongol' | 'latin';
       composing: boolean;
       composition: string;
+      candidates?: unknown[];
       keyboardVisible: boolean;
       candidateVisible: boolean;
     };
     on(event: string, handler: (payload: unknown) => void): () => void;
     destroy(): void;
     core: {
+      commitCurrent?(opts?: { addSpaceAfter?: boolean }): Promise<void> | void;
       dismissComposition?(): void;
       cancelComposition?(): void;
     };

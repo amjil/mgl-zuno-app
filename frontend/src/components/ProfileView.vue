@@ -139,7 +139,12 @@ function isMongolian(text: string): boolean {
         >
           {{ profile.display_name || profile.username }}
         </h2>
-        <span class="zuno-post-handle">@{{ profile.username }}</span>
+        <span
+          class="zuno-post-handle"
+          :class="{ 'mn-text is-mn-handle': isMongolian(profile.username) }"
+        >
+          @{{ profile.username }}
+        </span>
         <span v-if="profile.is_private" class="zuno-vis-badge" title="Private account">🔒</span>
       </div>
 
@@ -271,7 +276,12 @@ function isMongolian(text: string): boolean {
           >
             {{ u.display_name || u.username }}
           </span>
-          <span class="zuno-post-handle">@{{ u.username }}</span>
+          <span
+            class="zuno-post-handle"
+            :class="{ 'mn-text is-mn-handle': isMongolian(u.username) }"
+          >
+            @{{ u.username }}
+          </span>
           <p v-if="u.bio" class="zuno-user-card__bio mn-text">{{ u.bio }}</p>
         </div>
       </article>

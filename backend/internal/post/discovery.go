@@ -508,16 +508,18 @@ func (s *Service) SearchPostsFiltered(ctx context.Context, viewerID *uuid.UUID, 
 	authorNorm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Author), "@"))
 	rawQuery := strings.TrimSpace(in.Query)
 
+	hasOtherFilter := authorNorm != "" || in.HasMedia || in.After != nil || in.Before != nil
+
 	var tokens []string
 	if rawQuery != "" {
 		tokens = ParseSearchTokens(rawQuery)
 		if len(tokens) == 0 {
 			return nil, fmt.Errorf("%w: query is required", ErrInvalidInput)
 		}
-		if authorNorm == "" && !in.HasMedia && !HasTokenWithMinAlnum(tokens, 2) {
+		if !hasOtherFilter && !HasTokenWithMinAlnum(tokens, 2) {
 			return nil, fmt.Errorf("%w: query must include at least 2 letters or digits", ErrInvalidInput)
 		}
-	} else if authorNorm == "" && !in.HasMedia {
+	} else if !hasOtherFilter {
 		return nil, fmt.Errorf("%w: query or filter is required", ErrInvalidInput)
 	}
 

@@ -1680,38 +1680,63 @@ mgl-candidates[variant="bar"] {
   color: var(--mn-muted);
 }
 
-/* Fixed vertical-lr Notification Drawer */
+/* ==========================================================================
+   Notification Drawer & Xamt-Style Notification Preferences
+   ========================================================================== */
+
 .zuno-notif-drawer {
-  writing-mode: vertical-lr;
-  -webkit-writing-mode: vertical-lr;
-  text-orientation: mixed;
+  writing-mode: horizontal-tb;
+  -webkit-writing-mode: horizontal-tb;
   display: flex;
-  flex-direction: column; /* left -> right: header | tabs | scrollable cards */
-  align-items: stretch;
+  flex-direction: row;
   height: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px));
   max-height: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px));
-  width: min(38rem, 94vw);
-  background: var(--mn-surface);
+  width: min(28rem, 92vw);
+  background: rgba(240, 245, 252, 0.97);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-left: 1px solid var(--mn-line-strong);
-  box-shadow: -16px 0 44px rgba(15, 28, 52, 0.18);
+  box-shadow: -14px 0 40px rgba(15, 28, 52, 0.18);
   padding:
-    calc(1rem + var(--mn-safe-top, 0px))
-    calc(0.9rem + var(--mn-safe-right, 0px))
-    calc(1rem + var(--mn-safe-bottom, 0px))
-    0.9rem;
-  gap: 0.75rem;
+    var(--mn-safe-top, 0px)
+    var(--mn-safe-right, 0px)
+    var(--mn-safe-bottom, 0px)
+    0;
   box-sizing: border-box;
   overflow: hidden;
 }
 
 .zuno-notif-header {
-  flex: 0 0 auto;
+  flex: 0 0 2.85rem;
+  width: 2.85rem;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
   display: flex;
-  flex-direction: row; /* top -> bottom in vertical-lr */
+  flex-direction: row;
   align-items: center;
-  gap: 0.45rem;
-  padding-block-end: 0.65rem;
-  border-block-end: 1px solid var(--mn-line);
+  gap: 0.5rem;
+  padding: 0.75rem 0.3rem;
+  border-right: 1px solid var(--mn-line);
+  box-sizing: border-box;
+}
+
+.zuno-notif-heading {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--mn-text);
+}
+
+.zuno-notif-count {
+  writing-mode: horizontal-tb;
+  font-family: var(--mn-font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: var(--mn-accent-deep);
 }
 
 .zuno-notif-header-actions {
@@ -1719,122 +1744,408 @@ mgl-candidates[variant="bar"] {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.25rem;
 }
 
-.zuno-notif-header .zuno-icon-btn,
-.zuno-notif-meta .zuno-icon-btn {
+.zuno-notif-header-actions .zuno-icon-btn {
   writing-mode: horizontal-tb;
 }
 
-.zuno-notif-tabs {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: row; /* top -> bottom in vertical-lr */
-  align-items: center;
-  gap: 0.4rem;
-  padding-block-end: 0.55rem;
-  border-block-end: 1px solid var(--mn-line);
-}
-
-.zuno-notif-list,
-.zuno-notif-prefs {
+.zuno-notif-list {
   flex: 1 1 0;
   min-width: 0;
   height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  display: flex;
+  flex-direction: column; /* left -> right in vertical-lr */
+  align-items: stretch;
+  gap: 0.55rem;
+  padding: 0.75rem 0.65rem;
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
-  display: flex;
-  flex-direction: column; /* left -> right horizontal card stream in vertical-lr */
-  align-items: stretch;
-  gap: 0.6rem;
+  box-sizing: border-box;
 }
 
-.zuno-notif-tab {
-  border: 1px solid var(--mn-line);
-  border-radius: 0.7rem;
-  background: var(--zuno-spine-bg);
+.zuno-notif-empty {
   color: var(--mn-muted);
-  padding: 0.5rem 0.35rem;
-  cursor: pointer;
-}
-
-.zuno-notif-tab.active {
-  background: #dbeafe;
-  border-color: rgba(37, 99, 235, 0.35);
-  color: var(--mn-accent-deep);
-  font-weight: 600;
-}
-
-.zuno-notif-meta {
-  display: flex;
-  flex-direction: row; /* top -> bottom */
-  align-items: center;
-  gap: 0.38rem;
+  font-size: 16px;
+  padding: 0.75rem 0.5rem;
 }
 
 .zuno-notif-card {
   flex: 0 0 auto;
   height: 100%;
-  max-width: 13rem;
-  padding: 0.7rem 0.6rem;
-  border-radius: 0.85rem;
-  background: var(--zuno-spine-bg);
+  width: auto;
+  min-width: 6.5rem;
+  max-width: 13.5rem;
+  padding: 0.65rem 0.6rem;
+  border-radius: 0.78rem;
+  background: var(--mn-surface);
   border: 1px solid var(--mn-line);
-  cursor: pointer;
+  border-left: 3px solid transparent;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 0.4rem;
+  align-items: stretch;
+  gap: 0.5rem;
+  cursor: pointer;
+  overflow: hidden;
   box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.zuno-notif-card:hover {
+  background: #f5f9ff;
+  border-color: rgba(37, 99, 235, 0.26);
 }
 
 .zuno-notif-card.is-unread {
-  border-color: rgba(37, 99, 235, 0.4);
-  border-left: 3px solid var(--mn-indigo);
-  background: #edf4ff;
+  background: #f4f8ff;
+  border-left-color: var(--mn-indigo);
 }
 
-.zuno-pref-row {
+.zuno-notif-meta {
   flex: 0 0 auto;
   height: 100%;
-  padding: 0.75rem 0.6rem;
-  border-radius: 0.85rem;
-  background: var(--zuno-spine-bg);
-  border: 1px solid var(--mn-line);
   display: flex;
-  flex-direction: row; /* top -> bottom: label + inbox btn + push btn */
+  flex-direction: row; /* top -> bottom */
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.4rem;
+  padding-right: 0.45rem;
+  border-right: 1px solid var(--mn-line);
   box-sizing: border-box;
 }
 
 .zuno-notif-dot {
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 999px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background: var(--mn-indigo);
   flex-shrink: 0;
 }
 
-.zuno-notif-title {
-  margin: 0;
-  font-size: 16px;
+.zuno-notif-time {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10.5px;
+  color: var(--mn-muted);
 }
 
-.zuno-notif-body {
-  margin: 0;
-  font-size: 14px;
+.zuno-notif-del {
+  margin-top: auto;
+  writing-mode: horizontal-tb;
+  flex-shrink: 0;
+  width: 1.45rem;
+  height: 1.45rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
   color: var(--mn-muted);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.zuno-notif-del:hover {
+  background: rgba(220, 38, 38, 0.1);
+  color: var(--mn-danger);
+}
+
+.zuno-notif-title {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mn-text);
+  line-height: 1.45;
+  max-height: 100%;
+  max-width: 5.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.zuno-notif-body {
+  flex: 1 1 auto;
+  min-width: 1.4rem;
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--mn-muted);
+  line-height: 1.55;
+  max-height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zuno-notif-more {
+  align-self: center;
+  padding: 0.75rem 0.5rem;
+  font-size: 14.5px;
+}
+
+/* Preferences cards & sliding switches */
+.zuno-pref-list {
+  gap: 0.65rem;
+  padding-right: calc(0.85rem + var(--mn-safe-right, 0px));
+}
+
+.zuno-pref-card {
+  flex: 0 0 auto;
+  height: 100%;
+  width: auto;
+  min-width: 6.8rem;
+  padding: 0.7rem 0.6rem;
+  border-radius: 0.85rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line);
+  display: flex;
+  flex-direction: column; /* left -> right in vertical-lr */
+  align-items: stretch;
+  gap: 0.55rem;
+  box-sizing: border-box;
+}
+
+.zuno-pref-card.is-master {
+  background: #f0f6ff;
+  border-color: rgba(37, 99, 235, 0.28);
+  border-left: 3px solid var(--mn-indigo);
+}
+
+.zuno-pref-card.is-mandatory {
+  background: #f8f7ff;
+  border-color: rgba(79, 70, 229, 0.24);
+}
+
+.zuno-pref-card.is-device-push {
+  background: linear-gradient(160deg, #eff6ff, #eef2ff);
+  border-color: rgba(79, 70, 229, 0.3);
+  border-left: 3px solid var(--mn-accent);
+}
+
+.zuno-pref-card-head {
+  flex: 0 0 auto;
+  width: auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding-right: 0.5rem;
+  border-right: 1px solid var(--mn-line);
+  box-sizing: border-box;
+}
+
+.zuno-pref-badge {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--mn-indigo);
+  background: rgba(79, 70, 229, 0.12);
+  padding: 0.28rem 0.16rem;
+  border-radius: 0.35rem;
+  white-space: nowrap;
+}
+
+.zuno-pref-code {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10px;
+  color: var(--mn-muted);
+  white-space: nowrap;
+}
+
+.zuno-pref-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mn-text);
+  line-height: 1.45;
+}
+
+.zuno-pref-lock {
+  font-size: 12.5px;
+  color: var(--mn-indigo);
+  opacity: 0.85;
+}
+
+.zuno-pref-hint {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--mn-muted);
+  opacity: 0.7;
+}
+
+.zuno-pref-switches {
+  flex: 0 0 auto;
+  width: auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+  box-sizing: border-box;
+}
+
+.zuno-pref-row {
+  flex: 0 0 auto;
+  width: 2.85rem;
+  min-width: 2.85rem;
+  height: 100%;
+  border: 1px solid transparent;
+  border-radius: 0.6rem;
+  padding: 0.6rem 0.32rem;
+  background: rgba(228, 237, 248, 0.48);
+  color: var(--mn-text);
+  display: flex;
+  flex-direction: row; /* top -> bottom in vertical-lr */
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.zuno-pref-row:hover:not(:disabled) {
+  background: #e8f1fd;
+  border-color: rgba(37, 99, 235, 0.22);
+}
+
+.zuno-pref-row:disabled {
+  cursor: not-allowed;
+}
+
+.zuno-pref-row.is-dim {
+  opacity: 0.48;
+}
+
+.zuno-pref-row-label {
+  font-size: 14.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.zuno-switch {
+  writing-mode: horizontal-tb;
+  position: relative;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background-color 150ms ease;
+}
+
+.zuno-switch.is-on {
+  background: var(--mn-indigo);
+}
+
+.zuno-switch.is-locked {
+  opacity: 0.6;
+}
+
+.zuno-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.15rem - 4px);
+  height: calc(1.15rem - 4px);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 28, 52, 0.22);
+  transition: transform 150ms ease;
+}
+
+.zuno-switch.is-on .zuno-switch-thumb {
+  transform: translateX(0.85rem);
+}
+
+.zuno-pref-switches .zuno-sheet-error {
+  flex: 0 0 auto;
+  height: 100%;
+  width: auto;
+  max-width: 3.6rem;
+  max-block-size: 3.6rem;
+  margin: 0;
+  padding: 0.55rem 0.4rem;
+  box-sizing: border-box;
+}
+
+.zuno-pref-note {
+  flex: 0 0 auto;
+  height: 100%;
+  margin: 0;
+  padding: 0.45rem 0.25rem;
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--mn-muted);
+  box-sizing: border-box;
+}
+
+.zuno-pwa-install-btn {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  padding: 0.65rem 0.42rem;
+  font-size: 14px;
+}
+
+/* Dark-mode parity for Notification Drawer & Preferences */
+[data-theme="dark"] .zuno-notif-drawer {
+  background: rgba(15, 25, 45, 0.97);
+}
+
+[data-theme="dark"] .zuno-notif-count {
+  background: rgba(96, 165, 250, 0.22);
+  color: var(--mn-accent-deep);
+}
+
+[data-theme="dark"] .zuno-notif-card:hover {
+  background: #1a2a47;
+}
+
+[data-theme="dark"] .zuno-pref-card.is-device-push {
+  background: linear-gradient(160deg, #162642, #1b2247);
+  border-color: rgba(129, 140, 248, 0.36);
+}
+
+[data-theme="dark"] .zuno-pref-card.is-master {
+  background: #162540;
+  border-color: rgba(96, 165, 250, 0.32);
+}
+
+[data-theme="dark"] .zuno-pref-card.is-mandatory {
+  background: #1b2040;
+  border-color: rgba(129, 140, 248, 0.3);
+}
+
+[data-theme="dark"] .zuno-pref-badge {
+  background: rgba(129, 140, 248, 0.2);
+}
+
+[data-theme="dark"] .zuno-pref-row {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+[data-theme="dark"] .zuno-pref-row:hover:not(:disabled) {
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+[data-theme="dark"] .zuno-switch {
+  background: #334155;
+}
+
 @media (max-width: 768px) {
   .zuno-notif-drawer {
-    width: 100vw;
-    border-left: 0;
+    width: min(24rem, 94vw);
   }
 }
 
@@ -2156,4 +2467,982 @@ mgl-candidates[variant="bar"] {
   background: var(--mn-accent);
   border-color: transparent;
   color: #ffffff;
+}
+
+/* ==========================================================================
+   Full-Site Vertical-LR Layout & Dark-Mode Polish Fixes
+   ========================================================================== */
+
+/* 1. Fix horizontal flex-basis:0 collapse in vertical-lr flex-direction:column parents */
+.zuno-vfield-wrap {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.zuno-search-panel {
+  flex: 0 0 auto;
+  height: 100%;
+  width: auto;
+  display: flex;
+  flex-direction: column; /* left -> right */
+  align-items: stretch;
+  gap: 0.65rem;
+}
+
+.zuno-search-input-box {
+  flex: 0 0 auto;
+  min-width: auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column; /* left -> right */
+  align-items: stretch;
+  gap: 0.55rem;
+}
+
+.zuno-search-actions {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.zuno-stream-error {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  max-width: 14rem;
+}
+
+/* 2. Missing .zuno-vbtn active & disabled states */
+.zuno-vbtn {
+  align-self: flex-start;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.zuno-vbtn.is-active-opt {
+  background: #eef2ff;
+  border-color: rgba(79, 70, 229, 0.45);
+  color: var(--mn-indigo);
+}
+
+.zuno-vbtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 3. Fix NavRail unread badge clipping */
+.zuno-nav-items {
+  width: 100%;
+  padding: 0.25rem 0;
+  box-sizing: border-box;
+}
+
+/* 4. Fix Trending & Suggested chip packing (top->bottom wrap left->right) */
+.zuno-trending-card {
+  max-width: 18rem;
+}
+
+.zuno-trending-list {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 0.42rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.zuno-trending-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* 5. Fix PostCard detail truncation, long author names & action bar overflow */
+.zuno-post-card.is-detail {
+  max-width: none;
+}
+
+.zuno-post-card.is-detail .zuno-post-body-col {
+  overflow: visible;
+}
+
+.zuno-post-author {
+  max-inline-size: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zuno-post-actions {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.zuno-post-actions::-webkit-scrollbar {
+  display: none;
+}
+
+/* 6. Fix ProfileCard vertical-lr cover & header overflow */
+.zuno-profile-card {
+  max-width: 26rem;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.zuno-profile-cover {
+  flex: 0 0 auto;
+  width: 5.5rem;
+  height: 100%;
+}
+
+.zuno-profile-top {
+  flex: 0 0 auto;
+  width: auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.zuno-profile-top-actions {
+  flex-wrap: wrap;
+  align-content: flex-start;
+}
+
+.zuno-profile-stats {
+  flex: 0 0 auto;
+  height: 100%;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin-inline-start: 0;
+}
+
+/* 7. Fix Messages composer button stretch & bubble overflow */
+.zuno-dm-composer {
+  align-items: flex-start;
+}
+
+.zuno-dm-composer .zuno-vfield-wrap {
+  align-self: stretch;
+}
+
+.zuno-dm-bubble {
+  max-width: 22rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* 8. Fix Settings, Admin Reports, NotificationDrawer & Sheets wrapping/scroll */
+.zuno-settings-card,
+.zuno-report-card {
+  max-width: 22rem;
+  align-items: stretch;
+}
+
+.zuno-settings-actions,
+.zuno-report-actions {
+  flex: 0 0 auto;
+  height: 100%;
+  align-self: stretch;
+  align-items: flex-start;
+  align-content: flex-start;
+}
+
+.zuno-reason-list {
+  flex: 1 1 0;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 0.45rem;
+}
+
+.zuno-sheet-actions {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.zuno-sheet-actions::-webkit-scrollbar {
+  display: none;
+}
+
+/* 9. Complete Dark-Mode Hover, Active & IME Bar Overrides */
+[data-theme="dark"] .zuno-rail-btn:hover,
+[data-theme="dark"] .zuno-tag-chip:hover,
+[data-theme="dark"] .zuno-tag-card:hover,
+[data-theme="dark"] .zuno-icon-btn.active {
+  background: rgba(96, 165, 250, 0.22);
+  color: var(--mn-accent-deep);
+}
+
+[data-theme="dark"] .zuno-quote-card:hover {
+  background: #1c2e4d;
+  border-color: rgba(129, 140, 248, 0.5);
+}
+
+[data-theme="dark"] .zuno-vbtn.is-active-opt,
+[data-theme="dark"] .zuno-sheet-btn.is-active-opt {
+  background: rgba(129, 140, 248, 0.22);
+  border-color: rgba(129, 140, 248, 0.55);
+  color: var(--mn-indigo);
+}
+
+[data-theme="dark"] .zuno-vbtn.primary,
+[data-theme="dark"] .zuno-sheet-btn.primary,
+[data-theme="dark"] .zuno-pwa-btn.primary {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .zuno-ime-bar__toggle,
+[data-theme="dark"] .zuno-ime-bar__close {
+  background: #1a2944;
+  border-color: #2a3b5c;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .zuno-ime-bar__toggle.is-active {
+  background: rgba(96, 165, 250, 0.24);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .zuno-avatar-btn,
+[data-theme="dark"] .zuno-profile-avatar {
+  border-color: var(--mn-line-strong);
+}
+
+@media (max-width: 768px) {
+  .zuno-sheet-btn {
+    min-inline-size: 4rem;
+    padding: 0.65rem 0.45rem;
+    font-size: 14.5px;
+  }
+}
+
+/* Prevent trending/suggested lists collapsing to 0 width inside vertical-lr column cards */
+.zuno-trending-card .zuno-trending-list {
+  flex: 0 1 auto;
+  min-width: auto;
+}
+
+/* SettingsView unified with NotificationDrawer preference cards */
+.zuno-settings-panel {
+  border-radius: 1rem;
+  box-shadow: var(--zuno-shadow-sm);
+  padding: 0.85rem 0.75rem;
+}
+
+.zuno-settings-cols {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column; /* left -> right columns in vertical-lr */
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.zuno-settings-col {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row; /* top -> bottom buttons in vertical-lr */
+  align-items: flex-start;
+  gap: 0.45rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.zuno-settings-col::-webkit-scrollbar {
+  display: none;
+}
+
+/* Ensure desktop & mobile mgl-web-ime popups always stay above sheets (z-index: 500) */
+mgl-candidates,
+mgl-keyboard,
+mgl-emoji-picker {
+  z-index: 10015 !important;
+}
+
+.zuno-cover-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zuno-cover-edit-btn > .mn-text {
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+}
+
+.zuno-post-handle.is-mn-handle {
+  text-orientation: mixed;
+  font-family: var(--mn-font-script);
+  font-size: 13px;
+}
+
+/* ==========================================================================
+   Messages 3-Pane Workspace (Fixed Sidebar | Scrollable Timeline | Docked Composer)
+   ========================================================================== */
+
+.zuno-vfield-wrap,
+.zuno-vfield-input {
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+}
+
+.zuno-dm-shell {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  display: flex;
+  flex-direction: column; /* left -> right in vertical-lr */
+  overflow: hidden;
+  background: var(--zuno-canvas-bg);
+}
+
+/* Pane 1: Fixed Left Sidebar */
+.zuno-dm-sidebar {
+  flex: 0 0 13.5rem;
+  width: 13.5rem;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  display: flex;
+  flex-direction: column; /* left -> right in vertical-lr */
+  background: var(--zuno-spine-bg);
+  border-right: 1px solid var(--mn-line);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.zuno-dm-filter-rail {
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: center;
+  gap: 0.35rem;
+  padding:
+    calc(0.75rem + var(--mn-safe-top, 0px))
+    0.25rem
+    calc(0.75rem + var(--mn-safe-bottom, 0px));
+  border-right: 1px solid var(--mn-line);
+  box-sizing: border-box;
+}
+
+.zuno-dm-filter-rail .zuno-new-group-btn {
+  margin-inline-start: auto;
+  align-self: center;
+}
+
+.zuno-dm-conv-scroll {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: flex;
+  flex-direction: column; /* left -> right */
+  align-items: flex-start;
+  gap: 0.38rem;
+  padding: 0.75rem 0.5rem;
+  box-sizing: border-box;
+}
+
+.zuno-dm-sidebar-empty {
+  color: var(--mn-muted);
+  font-size: 15px;
+  padding: 0.65rem 0.35rem;
+}
+
+.zuno-dm-item {
+  flex: 0 0 auto;
+  min-height: 9rem;
+  max-height: 100%;
+  border: 1px solid transparent;
+  border-left: 2.5px solid transparent;
+  border-radius: 0.75rem;
+  padding: 0.55rem 0.42rem;
+  background: var(--mn-surface);
+  color: var(--mn-text);
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: center;
+  gap: 0.42rem;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.zuno-dm-item:hover {
+  background: #edf4ff;
+  border-color: rgba(37, 99, 235, 0.22);
+}
+
+.zuno-dm-item.active {
+  background: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.32);
+  border-left-color: var(--mn-accent);
+}
+
+.zuno-dm-item-avatar {
+  writing-mode: horizontal-tb;
+  flex: 0 0 auto;
+  width: 1.95rem;
+  height: 1.95rem;
+  border-radius: 0.62rem;
+  color: #ffffff;
+  font-family: var(--mn-font-ui);
+  font-size: 11.5px;
+  font-weight: 700;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zuno-dm-item-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.zuno-dm-item-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--mn-text);
+  max-inline-size: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pane 2 & 3: Active Chat Workspace */
+.zuno-dm-main {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  display: flex;
+  flex-direction: column; /* left -> right in vertical-lr */
+  overflow: hidden;
+  background: var(--zuno-canvas-bg);
+}
+
+.zuno-dm-empty-stage {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-lr;
+}
+
+.zuno-dm-chat-bar {
+  flex: 0 0 3.1rem;
+  width: 3.1rem;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: center;
+  gap: 0.55rem;
+  padding:
+    calc(0.8rem + var(--mn-safe-top, 0px))
+    0.35rem
+    calc(0.8rem + var(--mn-safe-bottom, 0px));
+  background: var(--zuno-spine-bg);
+  border-right: 1px solid var(--mn-line);
+  box-sizing: border-box;
+}
+
+.zuno-dm-back-btn {
+  display: none;
+  writing-mode: horizontal-tb;
+}
+
+.zuno-dm-conn-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.zuno-dm-conn-dot.connected {
+  background: #16a34a;
+}
+
+.zuno-dm-conn-dot.connecting,
+.zuno-dm-conn-dot.reconnecting {
+  background: #f59e0b;
+}
+
+.zuno-dm-peer-btn {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--mn-text);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+}
+
+.zuno-dm-chat-title {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--mn-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zuno-dm-members-btn {
+  margin-inline-start: auto;
+  writing-mode: horizontal-tb;
+  gap: 0.25rem;
+  padding: 0 0.4rem;
+}
+
+/* Middle Timeline */
+.zuno-dm-timeline {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  background-color: var(--zuno-canvas-bg);
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent,
+    transparent 47px,
+    rgba(37, 99, 235, 0.035) 48px
+  );
+}
+
+.zuno-dm-timeline-inner {
+  gap: 0.65rem;
+  padding-inline: 1rem 1.25rem;
+  padding-block: 1rem 1.5rem;
+  align-items: flex-start;
+}
+
+.zuno-dm-day-group {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column; /* left -> right */
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.zuno-dm-date-divider {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding-block: 0.25rem;
+}
+
+.zuno-dm-date-pill {
+  padding: 0.55rem 0.24rem;
+  border-radius: 999px;
+  background: var(--zuno-spine-bg);
+  border: 1px solid var(--mn-line-strong);
+  color: var(--mn-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* Compact Self-Sizing Message Bubbles (no giant empty vertical strips) */
+.zuno-dm-bubble {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 5.5rem;
+  max-height: 100%;
+  max-width: 22rem;
+  padding: 0.68rem 0.65rem;
+  border-radius: 0.9rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line);
+  box-shadow: var(--zuno-shadow-sm);
+  display: flex;
+  flex-direction: column; /* left -> right: head col | body col */
+  align-items: flex-start;
+  gap: 0.45rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  box-sizing: border-box;
+}
+
+.zuno-dm-bubble.is-mine {
+  background: #edf4ff;
+  border-color: rgba(37, 99, 235, 0.28);
+  border-left: 3px solid var(--mn-accent);
+}
+
+.zuno-dm-bubble-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: center;
+  gap: 0.35rem;
+  padding-right: 0.4rem;
+  border-right: 1px solid var(--mn-line);
+}
+
+.zuno-dm-msg-avatar {
+  writing-mode: horizontal-tb;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.55rem;
+  color: #ffffff;
+  font-family: var(--mn-font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.zuno-dm-msg-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.zuno-dm-sender {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--mn-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.zuno-dm-bubble.is-mine .zuno-dm-sender {
+  color: var(--mn-accent-deep);
+}
+
+.zuno-dm-bubble-body {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  max-height: 100%;
+}
+
+/* Fixed Right-Docked Composer */
+.zuno-dm-composer {
+  flex: 0 0 auto;
+  height: 100%;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  padding:
+    calc(0.75rem + var(--mn-safe-top, 0px))
+    calc(0.65rem + var(--mn-safe-right, 0px))
+    calc(0.75rem + var(--mn-safe-bottom, 0px))
+    0.65rem;
+  border: 0;
+  border-left: 1px solid var(--mn-line);
+  border-radius: 0;
+  background: var(--zuno-spine-bg);
+  display: flex;
+  flex-direction: column; /* left -> right: input col | action col */
+  align-items: stretch;
+  gap: 0.5rem;
+  box-sizing: border-box;
+}
+
+.zuno-dm-composer .zuno-vfield-input.is-multiline {
+  width: 5.2rem;
+  min-width: 4.5rem;
+  background: var(--mn-surface);
+}
+
+.zuno-dm-composer-actions {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row; /* top -> bottom */
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+/* Dark mode for 3-pane Messages */
+[data-theme="dark"] .zuno-dm-item {
+  background: var(--mn-surface);
+}
+
+[data-theme="dark"] .zuno-dm-item:hover {
+  background: #1a2a47;
+}
+
+[data-theme="dark"] .zuno-dm-item.active {
+  background: rgba(96, 165, 250, 0.2);
+  border-color: rgba(96, 165, 250, 0.36);
+  border-left-color: var(--mn-accent);
+}
+
+[data-theme="dark"] .zuno-dm-timeline {
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent,
+    transparent 47px,
+    rgba(148, 163, 184, 0.05) 48px
+  );
+}
+
+[data-theme="dark"] .zuno-dm-composer .zuno-vfield-input.is-multiline {
+  background: var(--mn-surface);
+}
+
+/* Mobile Responsive (<= 768px): switch cleanly between sidebar & active chat */
+@media (max-width: 768px) {
+  .zuno-dm-sidebar {
+    flex: 1 1 0;
+    width: 100%;
+    border-right: 0;
+  }
+
+  .zuno-dm-main {
+    display: none;
+  }
+
+  .zuno-dm-shell.is-mobile-chat .zuno-dm-sidebar {
+    display: none;
+  }
+
+  .zuno-dm-shell.is-mobile-chat .zuno-dm-main {
+    display: flex;
+  }
+
+  .zuno-dm-back-btn {
+    display: inline-flex;
+  }
+
+  .zuno-dm-composer .zuno-vfield-input.is-multiline {
+    width: 4rem;
+    min-width: 3.5rem;
+  }
+}
+
+/* Full-height vertical-lr chat columns (aligned with Xamt message timeline) */
+.zuno-dm-timeline-inner {
+  gap: 0.35rem;
+  align-items: stretch;
+}
+
+.zuno-dm-day-group {
+  align-items: stretch;
+  align-self: stretch;
+  gap: 0.35rem;
+}
+
+.zuno-dm-bubble {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  width: fit-content;
+  max-width: none;
+  align-self: stretch;
+  align-items: stretch;
+  padding: 0.65rem 0.7rem;
+  border-radius: 0.85rem;
+  border: 1px solid transparent;
+  border-left: 2.5px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.zuno-dm-bubble:hover {
+  background: rgba(37, 99, 235, 0.05);
+  border-left-color: rgba(37, 99, 235, 0.35);
+}
+
+.zuno-dm-bubble.is-mine {
+  background: rgba(37, 99, 235, 0.055);
+  border-color: transparent;
+  border-left: 2.5px solid var(--mn-accent);
+}
+
+.zuno-dm-bubble.is-mine:hover {
+  background: rgba(37, 99, 235, 0.09);
+}
+
+.zuno-dm-bubble-head {
+  height: 100%;
+  padding-right: 0.35rem;
+  border-right: 0;
+}
+
+.zuno-dm-bubble-body {
+  height: 100%;
+  max-inline-size: 100%;
+}
+
+[data-theme="dark"] .zuno-dm-bubble:hover {
+  background: rgba(96, 165, 250, 0.08);
+}
+
+[data-theme="dark"] .zuno-dm-bubble.is-mine {
+  background: rgba(96, 165, 250, 0.11);
+  border-left-color: var(--mn-accent);
+}
+
+[data-theme="dark"] .zuno-dm-bubble.is-mine:hover {
+  background: rgba(96, 165, 250, 0.16);
+}
+
+/* ==========================================================================
+   Mobile Collapsible DM Composer & Hide Left Rails on Virtual Keyboard Open
+   ========================================================================== */
+
+.zuno-dm-main {
+  position: relative;
+}
+
+.zuno-dm-composer-collapse-btn,
+.zuno-dm-composer-fab {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .zuno-dm-composer.is-collapsed {
+    display: none;
+  }
+
+  .zuno-dm-composer-collapse-btn {
+    writing-mode: horizontal-tb;
+    flex: 0 0 auto;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 1px solid var(--mn-line-strong);
+    border-radius: 0.65rem;
+    background: var(--mn-surface);
+    color: var(--mn-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .zuno-dm-composer-collapse-btn:hover,
+  .zuno-dm-composer-collapse-btn:active {
+    background: #dbeafe;
+    color: var(--mn-accent-deep);
+  }
+
+  .zuno-dm-composer-fab {
+    position: absolute;
+    right: calc(0.75rem + var(--mn-safe-right, 0px));
+    bottom: calc(0.85rem + var(--mn-safe-bottom, 0px));
+    z-index: 18;
+    width: 2.95rem;
+    height: 2.95rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0.95rem;
+    background: linear-gradient(135deg, var(--mn-accent), var(--mn-indigo));
+    color: #ffffff;
+    box-shadow: 0 8px 22px rgba(37, 99, 235, 0.34);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 140ms var(--zuno-ease), box-shadow 140ms ease;
+  }
+
+  .zuno-dm-composer-fab:active {
+    transform: scale(0.94);
+  }
+
+  .zuno-dm-composer-fab__dot {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    background: #f59e0b;
+    border: 2px solid #ffffff;
+    pointer-events: none;
+  }
+
+  /* 留出右下角悬浮按钮空间，避免遮挡最新消息 */
+  .zuno-dm-timeline-inner {
+    padding-block-end: 4.25rem;
+  }
+
+  /* 虚拟键盘弹起时隐藏所有左边栏，释放完整阅读与输入宽度 */
+  :root.zuno-kb-open .zuno-nav-rail,
+  :root.zuno-kb-open .zuno-view-spine,
+  :root.zuno-kb-open .zuno-dm-chat-bar {
+    display: none;
+  }
+
+  :root.zuno-kb-open .zuno-dm-main,
+  :root.zuno-kb-open .zuno-stream {
+    padding-left: var(--mn-safe-left, 0px);
+  }
+}
+
+[data-theme="dark"] .zuno-dm-composer-collapse-btn:hover,
+[data-theme="dark"] .zuno-dm-composer-collapse-btn:active {
+  background: rgba(96, 165, 250, 0.22);
+  color: var(--mn-accent-deep);
+}
+
+[data-theme="dark"] .zuno-dm-composer-fab__dot {
+  border-color: var(--mn-surface);
 }

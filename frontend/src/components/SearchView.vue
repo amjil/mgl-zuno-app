@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type {
   HashtagItem,
   PaginatedResult,
@@ -63,6 +63,14 @@ const hasMore = ref(false);
 let debounceTimer = 0;
 let activeController: AbortController | null = null;
 
+const hasPostFilters = computed(() =>
+  Boolean(filterAuthor.value.trim() || filterHasMedia.value || filterRange.value),
+);
+
+const canRunSearch = computed(() =>
+  Boolean(query.value.trim() || (tab.value === 'posts' && hasPostFilters.value)),
+);
+
 function isMongolian(text: string): boolean {
   return /[\u1800-\u18AF]/.test(text);
 }
@@ -73,20 +81,23 @@ function cancelPending(): void {
   activeController = null;
 }
 
+function resetResults(): void {
+  postHits.value = [];
+  userHits.value = [];
+  tagHits.value = [];
+  nextCursor.value = '';
+  hasMore.value = false;
+  hasSearched.value = false;
+  error.value = '';
+  loading.value = false;
+  loadingMore.value = false;
+}
+
 async function runSearch(reset = true): Promise<void> {
   const q = query.value.trim();
-  const hasFilters = Boolean(filterAuthor.value.trim() || filterHasMedia.value || filterRange.value);
-  if (!q && !(tab.value === 'posts' && hasFilters)) {
+  if (!q && !(tab.value === 'posts' && hasPostFilters.value)) {
     cancelPending();
-    postHits.value = [];
-    userHits.value = [];
-    tagHits.value = [];
-    nextCursor.value = '';
-    hasMore.value = false;
-    hasSearched.value = false;
-    error.value = '';
-    loading.value = false;
-    loadingMore.value = false;
+    resetResults();
     return;
   }
 
@@ -150,9 +161,15 @@ async function runSearch(reset = true): Promise<void> {
 
 function selectTab(next: SearchTab): void {
   if (tab.value === next) return;
+  cancelPending();
   tab.value = next;
-  if (query.value.trim()) {
+  nextCursor.value = '';
+  hasMore.value = false;
+  error.value = '';
+  if (query.value.trim() || (next === 'posts' && hasPostFilters.value)) {
     void runSearch(true);
+  } else {
+    hasSearched.value = false;
   }
 }
 
@@ -173,8 +190,14 @@ defineExpose({ patchPost, removePost, removeAuthorPosts });
 
 watch(query, () => {
   window.clearTimeout(debounceTimer);
-  if (!query.value.trim() && !(tab.value === 'posts' && (filterAuthor.value.trim() || filterHasMedia.value || filterRange.value))) {
+  const q = query.value.trim();
+  if (!q && !(tab.value === 'posts' && hasPostFilters.value)) {
     void runSearch(true);
+    return;
+  }
+  // Avoid flashing 400 error on posts while user has typed only 1 character
+  if (tab.value === 'posts' && !hasPostFilters.value && Array.from(q).length < 2) {
+    error.value = '';
     return;
   }
   debounceTimer = window.setTimeout(() => {
@@ -233,59 +256,66 @@ onBeforeUnmount(cancelPending);
         placeholder="ᠬᠠᠢᠬᠤ ᠦᠭᠡ…"
         @submit="runSearch(true)"
       />
-      <button
-        type="button"
-        class="zuno-vbtn primary mn-text"
-        :disabled="loading || (!query.trim() && !(tab === 'posts' && (filterAuthor.trim() || filterHasMedia || filterRange)))"
-        @click="runSearch(true)"
-      >
-        ᠬᠠᠢᠬᠤ
-      </button>
-      <button
-        v-if="tab === 'posts'"
-        type="button"
-        class="zuno-vbtn mn-text"
-        :class="{ 'is-active-opt': showAdvanced }"
-        @click="showAdvanced = !showAdvanced"
-      >
-        ᠰᠢᠭᠦᠭᠦᠷ
-      </button>
+
+      <div class="zuno-search-actions">
+        <button
+          type="button"
+          class="zuno-vbtn primary mn-text"
+          :disabled="loading || !canRunSearch"
+          @click="runSearch(true)"
+        >
+          ᠬᠠᠢᠬᠤ
+        </button>
+        <button
+          v-if="tab === 'posts'"
+          type="button"
+          class="zuno-vbtn mn-text"
+          :class="{ 'is-active-opt': showAdvanced || hasPostFilters }"
+          @click="showAdvanced = !showAdvanced"
+        >
+          ᠰᠢᠭᠦᠭᠦᠷ
+        </button>
+      </div>
+
       <template v-if="tab === 'posts' && showAdvanced">
         <VerticalTextInput
           v-model="filterAuthor"
           :ascii-only="true"
           placeholder="@author"
+          @submit="runSearch(true)"
         />
-        <button
-          type="button"
-          class="zuno-vbtn mn-text"
-          :class="{ 'is-active-opt': filterHasMedia }"
-          @click="filterHasMedia = !filterHasMedia"
-        >
-          ᠵᠢᠷᠤᠭ
-        </button>
-        <button
-          type="button"
-          class="zuno-vbtn mn-text"
-          :class="{ 'is-active-opt': filterRange === '7d' }"
-          @click="filterRange = filterRange === '7d' ? '' : '7d'"
-        >
-          7d
-        </button>
-        <button
-          type="button"
-          class="zuno-vbtn mn-text"
-          :class="{ 'is-active-opt': filterRange === '30d' }"
-          @click="filterRange = filterRange === '30d' ? '' : '30d'"
-        >
-          30d
-        </button>
+        <div class="zuno-search-actions">
+          <button
+            type="button"
+            class="zuno-vbtn mn-text"
+            :class="{ 'is-active-opt': filterHasMedia }"
+            @click="filterHasMedia = !filterHasMedia"
+          >
+            ᠵᠢᠷᠤᠭ
+          </button>
+          <button
+            type="button"
+            class="zuno-vbtn is-sideways"
+            :class="{ 'is-active-opt': filterRange === '7d' }"
+            @click="filterRange = filterRange === '7d' ? '' : '7d'"
+          >
+            7d
+          </button>
+          <button
+            type="button"
+            class="zuno-vbtn is-sideways"
+            :class="{ 'is-active-opt': filterRange === '30d' }"
+            @click="filterRange = filterRange === '30d' ? '' : '30d'"
+          >
+            30d
+          </button>
+        </div>
       </template>
     </div>
   </section>
 
   <!-- Error / Loading / Empty -->
-  <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>
+  <p v-if="error" class="zuno-sheet-error zuno-stream-error" role="alert">{{ error }}</p>
 
   <div v-else-if="loading" class="zuno-empty-card mn-text">ᠬᠠᠢᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
 
@@ -293,7 +323,7 @@ onBeforeUnmount(cancelPending);
   <template v-else-if="!hasSearched">
     <section v-if="trending.length > 0" class="zuno-trending-card">
       <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
-      <div class="zuno-trending-list">
+      <div class="zuno-trending-list" data-mn-scroll-x>
         <button
           v-for="tag in trending"
           :key="tag.hashtag_id"

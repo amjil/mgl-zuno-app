@@ -56,6 +56,12 @@ const quoteHasMongolian = computed(() =>
   props.post.quote_post ? /[\u1800-\u18AF]/.test(props.post.quote_post.content) : false,
 );
 
+const quoteThumbs = computed(() =>
+  (props.post.quote_post?.media ?? [])
+    .filter((qm) => !qm.unavailable && (qm.thumbnail_url || qm.url))
+    .slice(0, 2),
+);
+
 const timeLabel = computed(() => formatRelativeTime(props.post.created_at));
 
 function formatRelativeTime(iso: string): string {
@@ -203,9 +209,9 @@ function openImage(index: number): void {
           {{ post.quote_post.content }}
         </p>
 
-        <div v-if="post.quote_post.media.length > 0" class="zuno-quote-thumbs">
+        <div v-if="quoteThumbs.length > 0" class="zuno-quote-thumbs">
           <img
-            v-for="qm in post.quote_post.media.slice(0, 2)"
+            v-for="qm in quoteThumbs"
             :key="qm.id"
             :src="qm.thumbnail_url || qm.url"
             alt=""

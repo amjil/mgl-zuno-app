@@ -84,7 +84,10 @@ const canSubmit = computed(
       images.value.length > 0 ||
       Boolean(props.quotePost) ||
       Boolean(buildExternalRef()) ||
-      (Boolean(props.editPost) && (props.editPost?.media.length ?? 0) > 0)),
+      (Boolean(props.editPost) &&
+        ((props.editPost?.media.length ?? 0) > 0 ||
+          Boolean(props.editPost?.quote_post_id) ||
+          Boolean(props.editPost?.external_ref)))),
 );
 
 function onFilesPicked(e: Event): void {

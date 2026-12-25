@@ -284,5 +284,8 @@ func isHashtagRune(r rune) bool {
 }
 
 func isMentionRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
+	if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' {
+		return true
+	}
+	return r >= 0x180B && r <= 0x180F
 }

@@ -28,6 +28,8 @@ function isHashtagChar(ch: string): boolean {
 }
 
 function isMentionChar(ch: string): boolean {
+  const cp = ch.codePointAt(0) ?? 0;
+  if (cp >= 0x180b && cp <= 0x180f) return true;
   return /[\p{L}\p{N}_-]/u.test(ch);
 }
 

@@ -204,11 +204,12 @@ async function refreshTrending(): Promise<void> {
 async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<void> {
   let seq: number;
   let usedCache = false;
+  const useCacheSlot = kind === 'following' || exploreSort.value === 'latest';
   if (reset) {
     seq = ++viewSeq;
     activeView.value = kind;
     feedCursor.value = '';
-    const cached = loadFeedCache(auth.user.value?.user_id, kind);
+    const cached = useCacheSlot ? loadFeedCache(auth.user.value?.user_id, kind) : [];
     if (cached.length > 0) {
       feedItems.value = cached;
       feedLoading.value = false;
@@ -233,7 +234,7 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
     feedItems.value = reset ? res.items : [...feedItems.value, ...res.items];
     feedCursor.value = res.nextCursor;
     feedHasMore.value = res.hasMore;
-    if (reset) {
+    if (reset && useCacheSlot) {
       saveFeedCache(auth.user.value?.user_id, kind, res.items);
     }
   } catch (err) {
@@ -1371,7 +1372,7 @@ onBeforeUnmount(() => {
             class="zuno-trending-card"
           >
             <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
-            <div class="zuno-trending-list">
+            <div class="zuno-trending-list" data-mn-scroll-x>
               <button
                 v-for="tag in trendingTags"
                 :key="tag.hashtag_id"
@@ -1390,7 +1391,7 @@ onBeforeUnmount(() => {
             class="zuno-trending-card"
           >
             <h3 class="zuno-trending-title mn-text">ᠰᠠᠨᠠᠭᠳᠠᠬᠤ</h3>
-            <div class="zuno-trending-list">
+            <div class="zuno-trending-list" data-mn-scroll-x>
               <button
                 v-for="u in suggestedUsers"
                 :key="u.user_id"
@@ -1488,7 +1489,10 @@ onBeforeUnmount(() => {
         <!-- Hashtag timeline -->
         <template v-else-if="activeView === 'hashtag'">
           <section class="zuno-hashtag-header">
-            <h3 class="zuno-trending-title mn-text">
+            <h3
+              class="zuno-trending-title"
+              :class="/[\u1800-\u18AF]/.test(activeHashtagMeta?.name || activeHashtagName) ? 'mn-text' : 'is-sideways'"
+            >
               #{{ activeHashtagMeta?.name || activeHashtagName }}
             </h3>
             <span class="zuno-tag-count">{{ activeHashtagMeta?.post_count ?? hashtagPosts.length }}</span>
@@ -1769,11 +1773,11 @@ onBeforeUnmount(() => {
       :has-more="Boolean(notif.nextCursor.value)"
       :prefs-loading="notif.prefsLoading.value"
       :prefs-error="notif.prefsError.value"
-      :saving-key="notif.savingKey.value"
-      :mandatory-types="notif.mandatoryTypes.value"
-      :resolve-pref="notif.resolvePref"
+      :saving-pref-keys="notif.savingPrefKeys.value"
+      :resolve-preference="notif.resolvePreference"
       :is-standalone="pwa.isStandalone.value"
       :is-ios-safari="pwa.isIosSafari.value"
+      :can-install-pwa="pwa.canInstall.value"
       :push-supported="webPush.supported.value"
       :push-server-enabled="webPush.serverEnabled.value"
       :push-permission="webPush.permission.value"
@@ -1781,13 +1785,14 @@ onBeforeUnmount(() => {
       :push-busy="webPush.busy.value"
       :push-error="webPush.error.value"
       @close="notif.drawerOpen.value = false"
-      @set-mode="(m) => { notif.mode.value = m; if (m === 'preferences') { void notif.loadPreferences(); void webPush.refreshState(); } else { void notif.loadInbox(true); } }"
+      @set-mode="(m) => { notif.setDrawerMode(m); if (m === 'preferences') void webPush.refreshState(); }"
       @open-item="handleOpenNotification"
       @delete-item="notif.deleteItem"
       @mark-all-read="notif.markAllRead"
       @load-more="notif.loadInbox(false)"
-      @toggle-pref="(p) => notif.togglePref(p.notifType, p.field)"
+      @update-preference="notif.updatePreference"
       @toggle-push="webPush.togglePush"
+      @install-app="pwa.installApp"
     />
 
     <BlocksSheet

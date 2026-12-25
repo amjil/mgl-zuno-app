@@ -307,21 +307,34 @@ func (s *Service) attachMediaURLs(p *Profile, viewerID *uuid.UUID) {
 	}
 }
 
-// ValidateUsername checks handle length (3..32 runes), allowed characters (letters/digits/_/-), and reserved routes.
+// ValidateUsername checks handle length (3..32 runes), allowed characters
+// (letters/digits/_/- plus internal Mongolian FVS/MVS), and reserved routes.
 func ValidateUsername(raw string) (string, string, error) {
 	s := strings.TrimSpace(raw)
-	n := utf8.RuneCountInString(s)
+	runes := []rune(s)
+	n := len(runes)
 	if n < 3 || n > 32 {
 		return "", "", fmt.Errorf("%w: username must be 3..32 characters", ErrInvalidInput)
 	}
-	for i, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' {
-			if (i == 0 || i == len(s)-1) && (r == '_' || r == '-') {
+	hasAlnum := false
+	for i, r := range runes {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			hasAlnum = true
+			continue
+		}
+		if r == '_' || r == '-' {
+			if i == 0 || i == n-1 {
 				return "", "", fmt.Errorf("%w: username cannot start or end with _ or -", ErrInvalidInput)
 			}
 			continue
 		}
+		if r >= 0x180B && r <= 0x180F && i > 0 {
+			continue
+		}
 		return "", "", fmt.Errorf("%w: username contains invalid character", ErrInvalidInput)
+	}
+	if !hasAlnum {
+		return "", "", fmt.Errorf("%w: username must contain letters or digits", ErrInvalidInput)
 	}
 	norm := strings.ToLower(s)
 	if reservedUsernames[norm] {

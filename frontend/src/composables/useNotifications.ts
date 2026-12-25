@@ -8,6 +8,16 @@ import type { UserProfile } from '../api/zuno';
 
 export type NotifDrawerMode = 'inbox' | 'preferences';
 
+export interface EffectivePrefState {
+  inboxEnabled: boolean;
+  pushEnabled: boolean;
+  inherited: boolean;
+  mandatory: boolean;
+  pushMandatory: boolean;
+}
+
+const APP_ID = 'zuno';
+
 export function useNotifications(options: {
   user: Ref<UserProfile | null>;
   getAccessToken: () => Promise<string | null>;
@@ -15,7 +25,6 @@ export function useNotifications(options: {
 }) {
   const api = new NotificationApiClient(options.getAccessToken);
 
-  const APP_ID = 'zuno';
   const drawerOpen = ref(false);
   const mode = ref<NotifDrawerMode>('inbox');
   const items = ref<NotificationItem[]>([]);
@@ -27,10 +36,15 @@ export function useNotifications(options: {
   const preferences = ref<NotificationPreference[]>([]);
   const mandatoryTypes = ref<string[]>(['security.alert']);
   const prefsLoading = ref(false);
+  const prefsLoaded = ref(false);
   const prefsError = ref('');
-  const savingKey = ref('');
+  const savingPrefKeys = ref<Record<string, boolean>>({});
 
   let stopStream: (() => void) | null = null;
+
+  function prefKey(notificationType: string): string {
+    return `${APP_ID}:${notificationType}`;
+  }
 
   async function refreshUnread(): Promise<void> {
     if (!options.user.value) {
@@ -66,14 +80,17 @@ export function useNotifications(options: {
     }
   }
 
-  async function loadPreferences(): Promise<void> {
-    if (!options.user.value) return;
+  async function loadPreferences(force = false): Promise<void> {
+    if (!options.user.value || prefsLoading.value || (prefsLoaded.value && !force)) return;
     prefsLoading.value = true;
     prefsError.value = '';
     try {
       const res = await api.listPreferences(APP_ID);
       preferences.value = res.items ?? [];
-      if (res.mandatory_types?.length) mandatoryTypes.value = res.mandatory_types;
+      if (res.mandatory_types?.length) {
+        mandatoryTypes.value = res.mandatory_types;
+      }
+      prefsLoaded.value = true;
     } catch (err) {
       prefsError.value = err instanceof Error ? err.message : 'Failed to load preferences';
     } finally {
@@ -81,65 +98,119 @@ export function useNotifications(options: {
     }
   }
 
-  function resolvePref(notifType: string): { inbox: boolean; push: boolean } {
-    const wild = preferences.value.find((p) => p.app_id === APP_ID && p.notification_type === '*');
+  function setDrawerMode(next: NotifDrawerMode): void {
+    mode.value = next;
+    if (next === 'preferences') {
+      void loadPreferences();
+    } else {
+      void loadInbox(true);
+    }
+  }
+
+  function resolvePreference(notificationType: string): EffectivePrefState {
+    const wildcard = preferences.value.find(
+      (p) => p.app_id === APP_ID && p.notification_type === '*',
+    );
     const exact =
-      notifType === '*'
-        ? wild
-        : preferences.value.find((p) => p.app_id === APP_ID && p.notification_type === notifType);
+      notificationType === '*'
+        ? wildcard
+        : preferences.value.find(
+            (p) => p.app_id === APP_ID && p.notification_type === notificationType,
+          );
+
+    const isMandatory =
+      notificationType !== '*' && mandatoryTypes.value.includes(notificationType);
+    const isPushMandatory = notificationType === 'security.alert';
+
+    let inboxEnabled = true;
+    let pushEnabled = true;
+    if (wildcard) {
+      inboxEnabled = wildcard.inbox_enabled;
+      pushEnabled = wildcard.push_enabled;
+    }
+    if (exact) {
+      inboxEnabled = exact.inbox_enabled;
+      pushEnabled = exact.push_enabled;
+    }
+    if (isMandatory) {
+      inboxEnabled = true;
+      if (isPushMandatory) pushEnabled = true;
+    }
+
     return {
-      inbox: exact ? exact.inbox_enabled : wild ? wild.inbox_enabled : true,
-      push: exact ? exact.push_enabled : wild ? wild.push_enabled : true,
+      inboxEnabled,
+      pushEnabled,
+      inherited: notificationType !== '*' && !exact,
+      mandatory: isMandatory,
+      pushMandatory: isPushMandatory,
     };
   }
 
-  async function togglePref(notifType: string, field: 'inbox' | 'push'): Promise<void> {
-    if (savingKey.value) return;
-    prefsError.value = '';
-    const cur = resolvePref(notifType);
-    const nextInbox = field === 'inbox' ? !cur.inbox : cur.inbox;
-    const nextPush = field === 'push' ? !cur.push : cur.push;
-    const prevSnapshot = preferences.value.map((p) => ({ ...p }));
+  async function updatePreference(input: {
+    notificationType: string;
+    inboxEnabled: boolean;
+    pushEnabled: boolean;
+  }): Promise<void> {
+    const key = prefKey(input.notificationType);
+    if (savingPrefKeys.value[key]) return;
 
+    prefsError.value = '';
+    const prevList = preferences.value.map((p) => ({ ...p }));
     const optimistic: NotificationPreference = {
       user_id: options.user.value?.user_id ?? '',
       app_id: APP_ID,
-      notification_type: notifType,
-      inbox_enabled: nextInbox,
-      push_enabled: nextPush,
+      notification_type: input.notificationType,
+      inbox_enabled: input.inboxEnabled,
+      push_enabled: input.pushEnabled,
       updated_at: new Date().toISOString(),
     };
-    const existingIdx = preferences.value.findIndex(
-      (p) => p.app_id === APP_ID && p.notification_type === notifType,
-    );
-    if (existingIdx >= 0) preferences.value.splice(existingIdx, 1, optimistic);
-    else preferences.value.push(optimistic);
 
-    savingKey.value = `${notifType}:${field}`;
+    const idx = preferences.value.findIndex(
+      (p) => p.app_id === APP_ID && p.notification_type === input.notificationType,
+    );
+    if (idx >= 0) {
+      preferences.value = [
+        ...preferences.value.slice(0, idx),
+        optimistic,
+        ...preferences.value.slice(idx + 1),
+      ];
+    } else {
+      preferences.value = [...preferences.value, optimistic];
+    }
+
+    savingPrefKeys.value = { ...savingPrefKeys.value, [key]: true };
     try {
-      const saved = await api.upsertPreference(APP_ID, notifType, {
-        inbox_enabled: nextInbox,
-        push_enabled: nextPush,
+      const saved = await api.upsertPreference(APP_ID, input.notificationType, {
+        inbox_enabled: input.inboxEnabled,
+        push_enabled: input.pushEnabled,
       });
-      const idx = preferences.value.findIndex(
+      const savedIdx = preferences.value.findIndex(
         (p) => p.app_id === saved.app_id && p.notification_type === saved.notification_type,
       );
-      if (idx >= 0) preferences.value.splice(idx, 1, saved);
-      else preferences.value.push(saved);
+      if (savedIdx >= 0) {
+        preferences.value = [
+          ...preferences.value.slice(0, savedIdx),
+          saved,
+          ...preferences.value.slice(savedIdx + 1),
+        ];
+      }
     } catch (err) {
-      preferences.value = prevSnapshot;
+      preferences.value = prevList;
       prefsError.value = err instanceof Error ? err.message : 'Failed to save preference';
     } finally {
-      savingKey.value = '';
+      const nextSaving = { ...savingPrefKeys.value };
+      delete nextSaving[key];
+      savingPrefKeys.value = nextSaving;
     }
   }
 
   async function openDrawer(): Promise<void> {
     drawerOpen.value = true;
-    await Promise.all([
-      mode.value === 'inbox' ? loadInbox(true) : loadPreferences(),
-      refreshUnread(),
-    ]);
+    if (mode.value === 'preferences') {
+      await Promise.all([loadPreferences(true), refreshUnread()]);
+    } else {
+      await Promise.all([loadInbox(true), refreshUnread()]);
+    }
   }
 
   async function markItemRead(item: NotificationItem): Promise<void> {
@@ -214,12 +285,17 @@ export function useNotifications(options: {
   watch(
     () => options.user.value?.user_id ?? '',
     (uid) => {
-      if (uid) startStream();
-      else {
+      if (uid) {
+        startStream();
+      } else {
         stopStream?.();
         stopStream = null;
         totalUnread.value = 0;
         items.value = [];
+        preferences.value = [];
+        prefsLoaded.value = false;
+        prefsError.value = '';
+        savingPrefKeys.value = {};
       }
     },
     { immediate: true },
@@ -242,12 +318,13 @@ export function useNotifications(options: {
     mandatoryTypes,
     prefsLoading,
     prefsError,
-    savingKey,
+    savingPrefKeys,
     openDrawer,
+    setDrawerMode,
     loadInbox,
     loadPreferences,
-    resolvePref,
-    togglePref,
+    resolvePreference,
+    updatePreference,
     markItemRead,
     markIdRead,
     markAllRead,

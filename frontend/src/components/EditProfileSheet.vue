@@ -4,6 +4,8 @@ import type { UpdateProfilePayload, UserProfile } from '../api/zuno';
 import { uploadZunoImage } from '../api/storage';
 import VerticalTextInput from './VerticalTextInput.vue';
 
+type InputHandle = InstanceType<typeof VerticalTextInput> | null;
+
 const props = defineProps<{
   profile: UserProfile;
   getOptionalToken: () => Promise<string | null>;
@@ -20,6 +22,12 @@ const bio = ref(props.profile.bio || '');
 const location = ref(props.profile.location || '');
 const website = ref(props.profile.website || '');
 const isPrivate = ref(Boolean(props.profile.is_private));
+
+const displayNameInputRef = ref<InputHandle>(null);
+const usernameInputRef = ref<InputHandle>(null);
+const bioInputRef = ref<InputHandle>(null);
+const locationInputRef = ref<InputHandle>(null);
+const websiteInputRef = ref<InputHandle>(null);
 
 const avatarFile = ref<File | null>(null);
 const avatarPreview = ref(props.profile.avatar_url || '');
@@ -63,8 +71,33 @@ function removeCover(): void {
   clearCover.value = true;
 }
 
+async function flushAllInputs(): Promise<void> {
+  const refs = [
+    displayNameInputRef.value,
+    usernameInputRef.value,
+    bioInputRef.value,
+    locationInputRef.value,
+    websiteInputRef.value,
+  ];
+  for (const r of refs) {
+    await r?.commitPending();
+  }
+  for (const r of refs) {
+    r?.hideKeyboard();
+  }
+}
+
 async function handleSave(): Promise<void> {
   if (busy.value) return;
+  await flushAllInputs();
+
+  const nextDisplayName = displayName.value.trim();
+  const nextUsername = username.value.trim();
+  if (!nextDisplayName || !nextUsername) {
+    error.value = 'Display name and username are required';
+    return;
+  }
+
   busy.value = true;
   error.value = '';
   try {
@@ -81,8 +114,8 @@ async function handleSave(): Promise<void> {
     }
 
     await props.saveProfile({
-      display_name: displayName.value.trim(),
-      username: username.value.trim(),
+      display_name: nextDisplayName,
+      username: nextUsername,
       bio: bio.value.trim(),
       location: location.value.trim(),
       website: website.value.trim(),
@@ -109,6 +142,7 @@ onBeforeUnmount(() => {
     <section class="zuno-sheet-panel" role="dialog" aria-modal="true">
       <header class="zuno-sheet-title-col">
         <h3 class="zuno-sheet-title mn-text">ᠮᠡᠳᠡᠭᠡᠯᠡᠯ ᠵᠠᠰᠠᠬᠤ</h3>
+        <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>
       </header>
 
       <div class="zuno-sheet-fields" data-mn-scroll-x>
@@ -143,27 +177,59 @@ onBeforeUnmount(() => {
 
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠨᠡᠷ᠎ᠡ</label>
-          <VerticalTextInput v-model="displayName" :disabled="busy" placeholder="ᠨᠡᠷ᠎ᠡ…" />
+          <VerticalTextInput
+            ref="displayNameInputRef"
+            v-model="displayName"
+            :disabled="busy"
+            :autofocus="true"
+            placeholder="ᠨᠡᠷ᠎ᠡ…"
+            @submit="handleSave"
+          />
         </div>
 
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ&#x202F;ᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
-          <VerticalTextInput v-model="username" :disabled="busy" :ascii-only="true" placeholder="username" />
+          <VerticalTextInput
+            ref="usernameInputRef"
+            v-model="username"
+            :disabled="busy"
+            placeholder="ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢᠨ ᠨᠡᠷ᠎ᠡ…"
+            @submit="handleSave"
+          />
         </div>
 
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠲᠠᠨᠢᠯᠴᠠᠭᠤᠯᠭ᠎ᠠ</label>
-          <VerticalTextInput v-model="bio" :disabled="busy" :multiline="true" placeholder="ᠲᠠᠨᠢᠯᠴᠠᠭᠤᠯᠭ᠎ᠠ…" />
+          <VerticalTextInput
+            ref="bioInputRef"
+            v-model="bio"
+            :disabled="busy"
+            :multiline="true"
+            placeholder="ᠲᠠᠨᠢᠯᠴᠠᠭᠤᠯᠭ᠎ᠠ…"
+          />
         </div>
 
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠪᠠᠢᠷᠢᠯᠠᠯ</label>
-          <VerticalTextInput v-model="location" :disabled="busy" placeholder="ᠬᠣᠲᠠ…" />
+          <VerticalTextInput
+            ref="locationInputRef"
+            v-model="location"
+            :disabled="busy"
+            placeholder="ᠬᠣᠲᠠ…"
+            @submit="handleSave"
+          />
         </div>
 
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠸᠧᠪ</label>
-          <VerticalTextInput v-model="website" :disabled="busy" :ascii-only="true" placeholder="https://..." />
+          <VerticalTextInput
+            ref="websiteInputRef"
+            v-model="website"
+            :disabled="busy"
+            :ascii-only="true"
+            placeholder="https://..."
+            @submit="handleSave"
+          />
         </div>
 
         <div class="zuno-vform-col">
@@ -177,15 +243,14 @@ onBeforeUnmount(() => {
             {{ isPrivate ? 'ᠨᠢᠭᠤᠴᠠ' : 'ᠨᠡᠢᠲᠡ\u202Fᠳᠦ' }}
           </button>
         </div>
-
-        <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>
       </div>
 
       <div class="zuno-sheet-actions">
         <button
           type="button"
           class="zuno-sheet-btn primary mn-text"
-          :disabled="busy || !displayName.trim() || !username.trim()"
+          :disabled="busy"
+          @mousedown.prevent
           @click="handleSave"
         >
           {{ busy ? '…' : 'ᠬᠠᠳᠠᠭᠠᠯᠠᠬᠤ' }}

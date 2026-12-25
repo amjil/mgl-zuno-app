@@ -53,6 +53,8 @@ let ime: MglIME | null = null;
 let overlayObserver: ResizeObserver | null = null;
 let unsubMode: (() => void) | null = null;
 let unsubCommit: (() => void) | null = null;
+let unsubInput: (() => void) | null = null;
+let unsubCompEnd: (() => void) | null = null;
 let unsubState: (() => void) | null = null;
 let shiftDownAt = 0;
 let shiftChorded = false;
@@ -64,6 +66,22 @@ function dismissComposition(): void {
   } else {
     c?.cancelComposition?.();
   }
+}
+
+async function commitPending(): Promise<void> {
+  if (!ime || props.asciiOnly) {
+    emitSyncFromElement();
+    return;
+  }
+  const st = ime.getState?.();
+  if (st?.enabled && (st.composition || (st.candidates?.length ?? 0) > 0)) {
+    try {
+      await ime.core?.commitCurrent?.({ addSpaceAfter: false });
+    } catch {
+      // Fall through to sync current element value
+    }
+  }
+  emitSyncFromElement();
 }
 
 function normalizeValue(raw: string): string {
@@ -89,9 +107,14 @@ function clearRootKeyboardVars(): void {
   root.classList.remove('zuno-kb-open');
 }
 
+function isNativeMobileKeyboardOpen(): boolean {
+  if (!isFocused.value || !isMobileProfile.value) return false;
+  return Boolean(props.asciiOnly || !useBuiltinIme.value);
+}
+
 function syncKeyboardOffset(): void {
   const root = document.documentElement;
-  const visible = Boolean(
+  const builtInVisible = Boolean(
     isFocused.value &&
       ime &&
       ime.profile === 'mobile' &&
@@ -99,32 +122,45 @@ function syncKeyboardOffset(): void {
       !props.asciiOnly &&
       ime.keyboardEl?.visible,
   );
-  keyboardVisible.value = visible;
-  if (!visible || !ime) {
-    if (activeImeEntry?.id === instanceId) clearRootKeyboardVars();
+  keyboardVisible.value = builtInVisible;
+
+  if (builtInVisible && ime) {
+    const kbH = ime.keyboardEl?.offsetHeight || 280;
+    if (ime.candidatesEl) {
+      const targetBottom = `${kbH + IME_BAR_HEIGHT + 6}px`;
+      if (ime.candidatesEl.style.bottom !== targetBottom) {
+        ime.candidatesEl.style.bottom = targetBottom;
+      }
+      ime.candidatesEl.style.zIndex = '10015';
+    }
+    root.style.setProperty('--zuno-ime-kb-raw', `${kbH}px`);
+    root.style.setProperty('--zuno-kb-h', `${kbH + IME_BAR_HEIGHT}px`);
+    root.classList.add('zuno-kb-open');
     return;
   }
 
-  const kbH = ime.keyboardEl?.offsetHeight || 280;
-  if (ime.candidatesEl) {
-    const targetBottom = `${kbH + IME_BAR_HEIGHT + 6}px`;
-    if (ime.candidatesEl.style.bottom !== targetBottom) {
-      ime.candidatesEl.style.bottom = targetBottom;
-    }
-    ime.candidatesEl.style.zIndex = '10015';
+  if (isNativeMobileKeyboardOpen()) {
+    root.style.setProperty('--zuno-ime-kb-raw', '0px');
+    root.style.setProperty('--zuno-kb-h', '0px');
+    root.classList.add('zuno-kb-open');
+    return;
   }
 
-  root.style.setProperty('--zuno-ime-kb-raw', `${kbH}px`);
-  root.style.setProperty('--zuno-kb-h', `${kbH + IME_BAR_HEIGHT}px`);
-  root.classList.add('zuno-kb-open');
+  if (!activeImeEntry || activeImeEntry.id === instanceId) {
+    clearRootKeyboardVars();
+  }
 }
 
 function destroyImeInstance(): void {
   unsubMode?.();
   unsubCommit?.();
+  unsubInput?.();
+  unsubCompEnd?.();
   unsubState?.();
   unsubMode = null;
   unsubCommit = null;
+  unsubInput = null;
+  unsubCompEnd = null;
   unsubState = null;
 
   ime?.keyboardEl?.removeEventListener('mgl-ime-keyboard-show', syncKeyboardOffset);
@@ -133,6 +169,15 @@ function destroyImeInstance(): void {
   overlayObserver = null;
 
   if (ime) {
+    const st = ime.getState?.();
+    if (st?.enabled && (st.composition || (st.candidates?.length ?? 0) > 0)) {
+      try {
+        void ime.core?.commitCurrent?.({ addSpaceAfter: false });
+      } catch {
+        // Fallback to dismiss below
+      }
+      emitSyncFromElement();
+    }
     dismissComposition();
     ime.hideKeyboard();
     if (ime.candidatesEl) ime.candidatesEl.visible = false;
@@ -144,7 +189,7 @@ function destroyImeInstance(): void {
 
 function releaseOwnership(): void {
   destroyImeInstance();
-  if (activeImeEntry?.id === instanceId) {
+  if (!activeImeEntry || activeImeEntry.id === instanceId) {
     activeImeEntry = null;
     clearRootKeyboardVars();
   }
@@ -173,6 +218,8 @@ function mountIme(): void {
 
     unsubMode = ime.on('mgl-ime-mode-change', () => emitSyncFromElement());
     unsubCommit = ime.on('mgl-ime-commit', () => requestAnimationFrame(emitSyncFromElement));
+    unsubInput = ime.on('mgl-ime-input', () => emitSyncFromElement());
+    unsubCompEnd = ime.on('mgl-ime-composition-end', () => emitSyncFromElement());
 
     ime.enable();
     ime.setKeyboardMode('auto');
@@ -213,11 +260,15 @@ function toggleIme(): void {
     mountIme();
   } else {
     releaseOwnership();
-    if (isFocused.value) textareaRef.value?.focus();
+    if (isFocused.value) {
+      textareaRef.value?.focus();
+      syncKeyboardOffset();
+    }
   }
 }
 
 function hideKeyboard(): void {
+  isFocused.value = false;
   releaseOwnership();
   textareaRef.value?.blur();
 }
@@ -233,8 +284,15 @@ function onPointerDown(): void {
 function onFocus(): void {
   if (props.disabled) return;
   isFocused.value = true;
-  if (!props.asciiOnly && useBuiltinIme.value && (!ime || activeImeEntry?.id !== instanceId)) {
-    mountIme();
+  if (!props.asciiOnly && useBuiltinIme.value) {
+    if (!ime || activeImeEntry?.id !== instanceId) {
+      mountIme();
+    } else if (ime.profile === 'mobile') {
+      ime.showKeyboard();
+      requestAnimationFrame(syncKeyboardOffset);
+    }
+  } else {
+    syncKeyboardOffset();
   }
 }
 
@@ -246,14 +304,15 @@ function onBlur(): void {
       Boolean(active?.closest?.('mgl-keyboard, mgl-candidates, .zuno-ime-bar'));
     if (stillInside) return;
     isFocused.value = false;
-    releaseOwnership();
+    void commitPending().finally(() => {
+      if (!isFocused.value) releaseOwnership();
+    });
   }, 80);
 }
 
 function onKeydown(e: KeyboardEvent): void {
   if (!isFocused.value) return;
 
-  // Keep cursor navigation keys inside the textarea instead of triggering mgl-common-ui page turns.
   if (
     e.key === 'ArrowLeft' ||
     e.key === 'ArrowRight' ||
@@ -295,9 +354,10 @@ function onKeydown(e: KeyboardEvent): void {
   }
   e.preventDefault();
   e.stopImmediatePropagation();
-  emitSyncFromElement();
-  dismissComposition();
-  emit('submit');
+  void commitPending().then(() => {
+    dismissComposition();
+    emit('submit');
+  });
 }
 
 function onKeyup(e: KeyboardEvent): void {
@@ -347,7 +407,11 @@ onBeforeUnmount(() => {
   releaseOwnership();
 });
 
-defineExpose({ hideKeyboard, focus: () => textareaRef.value?.focus() });
+defineExpose({
+  commitPending,
+  hideKeyboard,
+  focus: () => textareaRef.value?.focus(),
+});
 </script>
 
 <template>
@@ -373,6 +437,7 @@ defineExpose({ hideKeyboard, focus: () => textareaRef.value?.focus() });
       class="zuno-icon-btn bordered zuno-vfield-ime-btn"
       :class="{ active: useBuiltinIme }"
       title="Toggle Mongolian / System IME (Cmd/Ctrl+Shift+M)"
+      @mousedown.prevent
       @click="toggleIme"
     >
       {{ useBuiltinIme ? 'MN' : 'SYS' }}
