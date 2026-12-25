@@ -11,9 +11,11 @@ import VerticalTextInput from './VerticalTextInput.vue';
 import CreateGroupSheet from './CreateGroupSheet.vue';
 import GroupMembersSheet from './GroupMembersSheet.vue';
 
+const IS_HTTPS = typeof window !== 'undefined' && window.location.protocol === 'https:';
 const DEFAULT_HOST = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
 const MESSAGING_BASE = (
-  import.meta.env.VITE_MESSAGING_URL || `http://${DEFAULT_HOST}:4003`
+  import.meta.env.VITE_MESSAGING_URL ||
+  (IS_HTTPS ? 'https://messaging.amjil.net' : `http://${DEFAULT_HOST}:4003`)
 ).replace(/\/+$/, '');
 
 const props = defineProps<{

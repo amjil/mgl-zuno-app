@@ -22,6 +22,7 @@ import (
 	"mgl-zuno-app/internal/httpapi"
 	"mgl-zuno-app/internal/messagingauthz"
 	"mgl-zuno-app/internal/post"
+	"mgl-zuno-app/internal/pushclient"
 	"mgl-zuno-app/internal/social"
 	"mgl-zuno-app/internal/storageclient"
 	"mgl-zuno-app/internal/user"
@@ -156,7 +157,12 @@ func main() {
 		oauthH.RunCleanup(ctx, 6*time.Hour, logger)
 	}()
 
-	router := httpapi.NewRouter(pool, oauthH, verifier, userSvc, socialSvc, postSvc, msgAuthz, groupSvc, cfg.AllowedOrigins)
+	var pushCli *pushclient.Client
+	if cfg.PushEndpoint != "" && cfg.PushServiceToken != "" {
+		pushCli = pushclient.NewClient(cfg.PushEndpoint, cfg.PushServiceName, cfg.PushServiceToken)
+	}
+
+	router := httpapi.NewRouter(pool, oauthH, verifier, userSvc, socialSvc, postSvc, msgAuthz, groupSvc, pushCli, cfg.AllowedOrigins)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           router,

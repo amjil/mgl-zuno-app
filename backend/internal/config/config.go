@@ -54,6 +54,11 @@ type Config struct {
 	// Group chat limits
 	MaxGroupsPerUser int
 	MaxGroupMembers  int
+
+	// mgl-push
+	PushEndpoint     string
+	PushServiceName  string
+	PushServiceToken string
 }
 
 func Load() (Config, error) {
@@ -97,6 +102,9 @@ func Load() (Config, error) {
 		MessagingAuthzTTL:        getEnvDuration("MGL_MESSAGING_AUTHZ_TTL", 5*time.Minute),
 		MaxGroupsPerUser:         getEnvNonNegativeInt("MAX_GROUPS_PER_USER", 0),
 		MaxGroupMembers:          getEnvPositiveInt("MAX_GROUP_MEMBERS", 50),
+		PushEndpoint:             strings.TrimRight(strings.TrimSpace(os.Getenv("MGL_PUSH_ENDPOINT")), "/"),
+		PushServiceName:          getEnv("MGL_PUSH_SERVICE_NAME", "zuno"),
+		PushServiceToken:         strings.TrimSpace(os.Getenv("MGL_PUSH_SERVICE_TOKEN")),
 	}
 
 	if cfg.DatabaseURL == "" {

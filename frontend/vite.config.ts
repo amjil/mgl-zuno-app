@@ -11,7 +11,14 @@ export default defineConfig(({ mode }) => {
     plugins: [
       vue(),
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'src',
+        filename: 'sw.ts',
         registerType: 'prompt',
+        injectManifest: {
+          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,ttf}'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        },
         includeAssets: [
           'icons/zuno-icon.svg',
           'apple-touch-icon-180x180.png',
@@ -32,16 +39,8 @@ export default defineConfig(({ mode }) => {
           theme_color: '#e4edf8',
           background_color: '#f8fbff',
           icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-            },
+            { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+            { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
             {
               src: '/maskable-icon-512x512.png',
               sizes: '512x512',
@@ -78,55 +77,6 @@ export default defineConfig(({ mode }) => {
               url: 'share_url',
             },
           },
-        },
-        workbox: {
-          cleanupOutdatedCaches: true,
-          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,ttf}'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [
-            /^\/api\//,
-            /^\/auth\//,
-            /^\/health$/,
-            /^\/ready$/,
-            /^\/storage\//,
-          ],
-          runtimeCaching: [
-            // 1. Public mgl-storage images (no ?grant= token)
-            {
-              urlPattern: ({ url }) =>
-                url.pathname.startsWith('/api/v1/images/') && !url.searchParams.has('grant'),
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'zuno-public-images',
-                cacheableResponse: { statuses: [0, 200] },
-                expiration: {
-                  maxEntries: 160,
-                  maxAgeSeconds: 7 * 24 * 60 * 60,
-                },
-              },
-            },
-            // 2. Never cache authenticated API, private ?grant= images, OAuth, or SSE streams
-            {
-              urlPattern: ({ url }) =>
-                url.pathname.startsWith('/api/') ||
-                url.pathname.startsWith('/auth/') ||
-                url.pathname.startsWith('/oauth/'),
-              handler: 'NetworkOnly',
-            },
-            // 3. Traditional Mongolian fonts (OyunQaganTig) & web fonts
-            {
-              urlPattern: ({ url }) => /\.(?:woff2?|ttf|otf)$/i.test(url.pathname),
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'zuno-fonts',
-                cacheableResponse: { statuses: [0, 200] },
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 365 * 24 * 60 * 60,
-                },
-              },
-            },
-          ],
         },
         devOptions: {
           enabled: false,

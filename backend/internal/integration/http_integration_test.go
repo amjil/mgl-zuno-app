@@ -85,6 +85,7 @@ func TestIntegration_HTTP_EndToEnd_Router_And_Auth(t *testing.T) {
 		env.postSvc,
 		authzSvc,
 		groupSvc,
+		nil,
 		[]string{"http://127.0.0.1:5174"},
 	)
 

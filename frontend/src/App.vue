@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useWebPush } from './composables/useWebPush';
 import { useAuth } from './composables/useAuth';
 import { useNotifications } from './composables/useNotifications';
 import type { NotificationItem } from './api/notifications';
@@ -44,6 +45,7 @@ import {
 const auth = useAuth();
 const api = new ZunoApiClient(auth.getOptionalAccessToken);
 const pwa = usePwa();
+const webPush = useWebPush({ api, user: auth.user });
 const composeInitialText = ref('');
 
 const activeView = ref<NavTab>('explore');
@@ -402,7 +404,7 @@ function toggleTheme(): void {
   theme.value = theme.value === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = theme.value;
   document
-    .querySelector('meta[name="theme-color"]')
+    .getElementById('zuno-theme-color')
     ?.setAttribute('content', theme.value === 'dark' ? '#0f192d' : '#e4edf8');
   try {
     localStorage.setItem('zuno_theme', theme.value);
@@ -504,6 +506,7 @@ function handleNavigate(
     ++viewSeq;
     activeView.value = 'settings';
     pushPath('/settings');
+    void webPush.refreshState();
   } else if (tab === 'admin') {
     if (!auth.user.value) {
       auth.login();
@@ -1000,6 +1003,72 @@ async function handleSaveProfile(payload: UpdateProfilePayload): Promise<void> {
   showToast('Profile updated');
 }
 
+async function navigateByPath(rawPath: string): Promise<void> {
+  const path = (rawPath || '/').split('?')[0].split('#')[0];
+  const postMatch = path.match(/^\/post\/([0-9a-fA-F-]{36})$/);
+  if (postMatch) {
+    await openPostDetail(postMatch[1], true);
+    return;
+  }
+  const userMatch = path.match(/^\/u\/([^/]+)$/);
+  if (userMatch) {
+    await openProfile(decodeURIComponent(userMatch[1]), true);
+    return;
+  }
+  const tagMatch = path.match(/^\/tag\/([^/]+)$/);
+  if (tagMatch) {
+    await openHashtag(decodeURIComponent(tagMatch[1]), true);
+    return;
+  }
+  if (path === '/messages') {
+    handleNavigate('messages');
+  } else if (path === '/bookmarks') {
+    handleNavigate('bookmarks');
+  } else if (path === '/settings') {
+    handleNavigate('settings');
+  } else if (path === '/search') {
+    handleNavigate('search');
+  } else if (path === '/home') {
+    handleNavigate('following');
+  } else {
+    handleNavigate('explore');
+  }
+}
+
+function postToServiceWorker(msg: Record<string, unknown>): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.controller.postMessage(msg);
+    return;
+  }
+  void navigator.serviceWorker.getRegistration()
+    .then((reg) => reg?.active?.postMessage(msg))
+    .catch(() => {});
+}
+
+function onServiceWorkerMessage(event: MessageEvent): void {
+  const data = event.data as {
+    type?: string;
+    url?: string;
+    notificationId?: string;
+  } | undefined;
+  if (data?.type !== 'ZUNO_NAVIGATE') return;
+
+  if (data.notificationId) {
+    void notif.markIdRead(data.notificationId);
+  }
+  void navigateByPath(data.url || '/');
+}
+
+// Keep OS PWA app icon badge synchronized with totalUnread
+watch(
+  () => notif.totalUnread.value,
+  (count) => {
+    postToServiceWorker({ type: count > 0 ? 'SET_BADGE' : 'CLEAR_BADGE', count });
+  },
+  { immediate: true },
+);
+
 async function handleLogout(): Promise<void> {
   notif.drawerOpen.value = false;
   closeCompose();
@@ -1011,6 +1080,8 @@ async function handleLogout(): Promise<void> {
   deleteCandidate.value = null;
   lightbox.value = null;
   messagePeerUserId.value = '';
+  await webPush.disablePush(true);
+  postToServiceWorker({ type: 'CLEAR_BADGE' });
   clearAuthenticatedFeedCaches();
   await auth.logout();
   pushPath('/explore');
@@ -1053,6 +1124,7 @@ async function routeFromLocation(): Promise<void> {
       return;
     }
     activeView.value = 'settings';
+    void webPush.refreshState();
     return;
   }
   if (path === '/admin/reports') {
@@ -1109,6 +1181,9 @@ function onGlobalKeydown(e: KeyboardEvent): void {
 onMounted(async () => {
   window.addEventListener('popstate', routeFromLocation);
   window.addEventListener('keydown', onGlobalKeydown);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
+  }
   await auth.init();
   const params = new URLSearchParams(window.location.search);
   const shareApp = params.get('share_app');
@@ -1156,6 +1231,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('popstate', routeFromLocation);
   window.removeEventListener('keydown', onGlobalKeydown);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
+  }
   window.clearTimeout(toastTimer);
 });
 </script>
@@ -1569,8 +1647,15 @@ onBeforeUnmount(() => {
           :can-install="pwa.canInstall.value"
           :is-standalone="pwa.isStandalone.value"
           :is-ios-safari="pwa.isIosSafari.value"
+          :push-supported="webPush.supported.value"
+          :push-server-enabled="webPush.serverEnabled.value"
+          :push-permission="webPush.permission.value"
+          :push-subscribed="webPush.subscribed.value"
+          :push-busy="webPush.busy.value"
+          :push-error="webPush.error.value"
           @toggle-theme="toggleTheme"
           @install-app="pwa.installApp"
+          @toggle-push="webPush.togglePush"
           @edit-profile="editProfileOpen = true"
           @open-blocks="openBlocksSheet"
           @open-mutes="openMutesSheet"
@@ -1636,7 +1721,6 @@ onBeforeUnmount(() => {
       v-if="notif.drawerOpen.value"
       :mode="notif.mode.value"
       :items="notif.items.value"
-      :app-filter="notif.appFilter.value"
       :total-unread="notif.totalUnread.value"
       :loading="notif.loading.value"
       :loading-more="notif.loadingMore.value"
@@ -1646,14 +1730,20 @@ onBeforeUnmount(() => {
       :saving-key="notif.savingKey.value"
       :mandatory-types="notif.mandatoryTypes.value"
       :resolve-pref="notif.resolvePref"
+      :push-supported="webPush.supported.value"
+      :push-server-enabled="webPush.serverEnabled.value"
+      :push-permission="webPush.permission.value"
+      :push-subscribed="webPush.subscribed.value"
+      :push-busy="webPush.busy.value"
+      :push-error="webPush.error.value"
       @close="notif.drawerOpen.value = false"
-      @set-mode="(m) => { notif.mode.value = m; m === 'preferences' ? notif.loadPreferences() : notif.loadInbox(true); }"
-      @select-app="(id) => { notif.appFilter.value = id; }"
+      @set-mode="(m) => { notif.mode.value = m; if (m === 'preferences') { void notif.loadPreferences(); void webPush.refreshState(); } else { void notif.loadInbox(true); } }"
       @open-item="handleOpenNotification"
       @delete-item="notif.deleteItem"
       @mark-all-read="notif.markAllRead"
       @load-more="notif.loadInbox(false)"
       @toggle-pref="(p) => notif.togglePref(p.notifType, p.field)"
+      @toggle-push="webPush.togglePush"
     />
 
     <BlocksSheet

@@ -17,6 +17,7 @@ import (
 	"mgl-zuno-app/internal/group"
 	"mgl-zuno-app/internal/messagingauthz"
 	"mgl-zuno-app/internal/post"
+	"mgl-zuno-app/internal/pushclient"
 	"mgl-zuno-app/internal/social"
 	"mgl-zuno-app/internal/user"
 )
@@ -34,6 +35,7 @@ type Server struct {
 	postSvc   *post.Service
 	msgAuthz  *messagingauthz.Service
 	groupSvc  *group.Service
+	pushCli   *pushclient.Client
 }
 
 func NewRouter(
@@ -45,6 +47,7 @@ func NewRouter(
 	postSvc *post.Service,
 	msgAuthz *messagingauthz.Service,
 	groupSvc *group.Service,
+	pushCli *pushclient.Client,
 	allowedOrigins []string,
 ) http.Handler {
 	s := &Server{
@@ -56,6 +59,7 @@ func NewRouter(
 		postSvc:   postSvc,
 		msgAuthz:  msgAuthz,
 		groupSvc:  groupSvc,
+		pushCli:   pushCli,
 	}
 
 	readLimiter := NewRateLimiter(30, 60)
@@ -123,6 +127,11 @@ func NewRouter(
 			r.With(readLimiter.Middleware).Get("/groups", s.handleListMyGroups)
 			r.With(writeLimiter.Middleware).Post("/groups", s.handleCreateGroup)
 			r.With(writeLimiter.Middleware).Delete("/groups/{conversation_id}", s.handleDissolveGroup)
+
+			r.With(readLimiter.Middleware).Get("/push/subscriptions", s.handleListPushSubscriptions)
+			r.With(writeLimiter.Middleware).Post("/push/subscriptions", s.handleSavePushSubscription)
+			r.With(writeLimiter.Middleware).Delete("/push/subscriptions", s.handleDeletePushSubscriptionByEndpoint)
+			r.With(writeLimiter.Middleware).Delete("/push/subscriptions/{subscription_id}", s.handleDeletePushSubscriptionByID)
 		})
 
 		// Public-readable endpoints (OptionalAuth enriches viewer state & filters blocks)
@@ -130,6 +139,7 @@ func NewRouter(
 			r.Use(s.verifier.OptionalAuth)
 			r.Use(readLimiter.Middleware)
 
+			r.Get("/push/vapid-key", s.handleGetVAPIDKey)
 			r.Get("/users/suggested", s.handleSuggestedUsers)
 			r.Get("/users/{user}", s.handleGetUser)
 			r.Get("/users/{user}/posts", s.handleListUserPosts)
@@ -986,6 +996,111 @@ func handleDomainError(w http.ResponseWriter, err error) {
 	default:
 		slog.Error("zuno api internal error", "error", err)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+	}
+}
+
+func (s *Server) handleGetVAPIDKey(w http.ResponseWriter, r *http.Request) {
+	if s.pushCli == nil || !s.pushCli.Enabled() {
+		writeData(w, http.StatusOK, map[string]any{"enabled": false, "public_key": ""})
+		return
+	}
+	pubKey, enabled, err := s.pushCli.GetVAPIDPublicKey(r.Context())
+	if err != nil {
+		// Degrade gracefully if mgl-push is temporarily unreachable
+		writeData(w, http.StatusOK, map[string]any{"enabled": false, "public_key": ""})
+		return
+	}
+	writeData(w, http.StatusOK, map[string]any{
+		"enabled":    enabled,
+		"public_key": pubKey,
+	})
+}
+
+func (s *Server) handleListPushSubscriptions(w http.ResponseWriter, r *http.Request) {
+	if s.pushCli == nil || !s.pushCli.Enabled() {
+		writeData(w, http.StatusOK, []pushclient.SubscriptionSummary{})
+		return
+	}
+	uid, _ := auth.UserIDFromContext(r.Context())
+	items, err := s.pushCli.ListSubscriptions(r.Context(), uid)
+	if err != nil {
+		handlePushError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, items)
+}
+
+func (s *Server) handleSavePushSubscription(w http.ResponseWriter, r *http.Request) {
+	if s.pushCli == nil || !s.pushCli.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "PUSH_DISABLED", "web push service is not configured")
+		return
+	}
+	uid, _ := auth.UserIDFromContext(r.Context())
+	var req pushclient.RegisterSubscriptionInput
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	res, err := s.pushCli.RegisterSubscription(r.Context(), uid, req)
+	if err != nil {
+		handlePushError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]any{
+		"id":         res.ID,
+		"status":     res.Status,
+		"subscribed": true,
+	})
+}
+
+func (s *Server) handleDeletePushSubscriptionByEndpoint(w http.ResponseWriter, r *http.Request) {
+	if s.pushCli == nil || !s.pushCli.Enabled() {
+		writeData(w, http.StatusOK, map[string]bool{"subscribed": false})
+		return
+	}
+	uid, _ := auth.UserIDFromContext(r.Context())
+	var req struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if err := s.pushCli.DeleteSubscriptionByEndpoint(r.Context(), uid, req.Endpoint); err != nil {
+		handlePushError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"subscribed": false})
+}
+
+func (s *Server) handleDeletePushSubscriptionByID(w http.ResponseWriter, r *http.Request) {
+	if s.pushCli == nil || !s.pushCli.Enabled() {
+		writeData(w, http.StatusOK, map[string]bool{"subscribed": false})
+		return
+	}
+	uid, _ := auth.UserIDFromContext(r.Context())
+	subID, err := uuid.Parse(chi.URLParam(r, "subscription_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_ID", "invalid subscription_id")
+		return
+	}
+	if err := s.pushCli.DeleteSubscriptionByID(r.Context(), uid, subID); err != nil {
+		handlePushError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"subscribed": false})
+}
+
+func handlePushError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, pushclient.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "INVALID_INPUT", err.Error())
+	case errors.Is(err, pushclient.ErrForbidden):
+		writeError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+	case errors.Is(err, pushclient.ErrNotFound):
+		writeError(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", err.Error())
+	default:
+		writeError(w, http.StatusServiceUnavailable, "PUSH_UNAVAILABLE", "push service unavailable")
 	}
 }
 

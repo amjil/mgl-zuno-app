@@ -3,7 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#e4edf8" />
+    <meta name="theme-color" content="#0f192d" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e4edf8" media="(prefers-color-scheme: light)" />
+    <meta id="zuno-theme-color" name="theme-color" content="#e4edf8" />
+    <script>
+      try {
+        if (localStorage.getItem('zuno_theme') === 'dark') {
+          document.documentElement.dataset.theme = 'dark';
+          var m = document.getElementById('zuno-theme-color');
+          if (m) m.content = '#0f192d';
+        }
+      } catch (_) {}
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Zuno" />

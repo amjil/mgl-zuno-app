@@ -2,13 +2,6 @@
 import type { NotificationItem } from '../api/notifications';
 import type { NotifDrawerMode } from '../composables/useNotifications';
 
-const INBOX_APP_TABS = [
-  { id: '', label: 'ᠪᠦᠭᠦᠳᠡ' },
-  { id: 'zuno', label: 'Zuno' },
-  { id: 'xamt', label: 'Xamt' },
-  { id: 'nomio', label: 'Nomio' },
-];
-
 const PREF_TYPES = [
   { type: '*', label: 'ᠪᠦᠬᠦ ᠮᠡᠳᠡᠭᠳᠡᠯ' },
   { type: 'social.follow', label: 'ᠳᠠᠭᠠᠬᠤ' },
@@ -21,7 +14,6 @@ const PREF_TYPES = [
 const props = defineProps<{
   mode: NotifDrawerMode;
   items: NotificationItem[];
-  appFilter: string;
   totalUnread: number;
   loading: boolean;
   loadingMore: boolean;
@@ -31,17 +23,23 @@ const props = defineProps<{
   savingKey: string;
   mandatoryTypes: string[];
   resolvePref: (notifType: string) => { inbox: boolean; push: boolean };
+  pushSupported?: boolean;
+  pushServerEnabled?: boolean;
+  pushPermission?: NotificationPermission;
+  pushSubscribed?: boolean;
+  pushBusy?: boolean;
+  pushError?: string;
 }>();
 
 const emit = defineEmits<{
   close: [];
   setMode: [mode: NotifDrawerMode];
-  selectApp: [appId: string];
   openItem: [item: NotificationItem];
   deleteItem: [item: NotificationItem];
   markAllRead: [];
   loadMore: [];
   togglePref: [payload: { notifType: string; field: 'inbox' | 'push' }];
+  togglePush: [];
 }>();
 
 function isMongolian(text: string): boolean {
@@ -99,19 +97,6 @@ function isMandatory(notifType: string): boolean {
       </header>
 
       <template v-if="mode === 'inbox'">
-        <div class="zuno-notif-tabs">
-          <button
-            v-for="tab in INBOX_APP_TABS"
-            :key="tab.id || 'all'"
-            type="button"
-            class="zuno-notif-tab"
-            :class="[{ active: appFilter === tab.id }, isMongolian(tab.label) ? 'mn-text' : 'is-sideways']"
-            @click="emit('selectApp', tab.id)"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
         <div class="zuno-notif-list">
           <div v-if="loading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
           <div v-else-if="items.length === 0" class="zuno-empty-card mn-text">ᠮᠡᠳᠡᠭᠳᠡᠯ ᠦᠭᠡᠢ</div>
@@ -125,7 +110,6 @@ function isMandatory(notifType: string): boolean {
           >
             <div class="zuno-notif-meta">
               <span v-if="!item.is_read" class="zuno-notif-dot" aria-hidden="true" />
-              <span class="zuno-ext-badge">{{ item.app_id.toUpperCase() }}</span>
               <span class="zuno-post-time">{{ formatShortTime(item.created_at) }}</span>
               <button
                 type="button"
@@ -164,6 +148,30 @@ function isMandatory(notifType: string): boolean {
         <p v-if="prefsError" class="zuno-sheet-error" role="alert">{{ prefsError }}</p>
         <div v-if="prefsLoading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
         <div v-else class="zuno-notif-prefs">
+          <article class="zuno-pref-row">
+            <span class="mn-text">ᠲᠦᠯᠬᠢᠬᠦ ᠮᠡᠳᠡᠭᠳᠡᠯ</span>
+            <p v-if="!pushSupported" class="zuno-report-desc">
+              Web Push not supported in this browser
+            </p>
+            <p v-else-if="!pushServerEnabled" class="zuno-report-desc">
+              VAPID push not enabled on server
+            </p>
+            <template v-else>
+              <button
+                type="button"
+                class="zuno-vbtn mn-text"
+                :class="{ primary: pushSubscribed }"
+                :disabled="pushBusy || pushPermission === 'denied'"
+                @click="emit('togglePush')"
+              >
+                {{ pushBusy ? '…' : pushSubscribed ? 'ᠨᠡᠭᠡᠭᠡᠯᠲᠡᠲᠡᠢ' : 'ᠬᠠᠭᠠᠯᠲᠠᠲᠠᠢ' }}
+              </button>
+              <p v-if="pushPermission === 'denied'" class="zuno-sheet-error">
+                Browser notification permission is blocked
+              </p>
+            </template>
+            <p v-if="pushError" class="zuno-sheet-error" role="alert">{{ pushError }}</p>
+          </article>
           <article v-for="row in PREF_TYPES" :key="row.type" class="zuno-pref-row">
             <span class="mn-text">{{ row.label }}</span>
             <button
@@ -179,11 +187,7 @@ function isMandatory(notifType: string): boolean {
               type="button"
               class="zuno-vbtn mn-text"
               :class="{ primary: resolvePref(row.type).push }"
-              :disabled="
-                isMandatory(row.type) ||
-                !resolvePref(row.type).inbox ||
-                savingKey === `${row.type}:push`
-              "
+              :disabled="isMandatory(row.type) || savingKey === `${row.type}:push`"
               @click="emit('togglePref', { notifType: row.type, field: 'push' })"
             >
               ᠲᠦᠯᠬᠢᠬᠦ

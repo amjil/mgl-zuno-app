@@ -5,13 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 5174"
+    "build": "vue-tsc --noEmit && tsc -p tsconfig.sw.json --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 5174",
+    "deploy": "npm run build && rsync -az --delete dist/ root@100.64.0.1:/var/www/zuno/"
   },
   "dependencies": {
     "mgl-common-ui": "file:../../mgl-common-ui.js",
     "mgl-web-ime": "file:../../mgl-web-ime",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "workbox-cacheable-response": "^7.4.1",
+    "workbox-core": "^7.4.1",
+    "workbox-expiration": "^7.4.1",
+    "workbox-precaching": "^7.4.1",
+    "workbox-routing": "^7.4.1",
+    "workbox-strategies": "^7.4.1"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",

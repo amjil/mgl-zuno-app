@@ -1,7 +1,9 @@
+const IS_HTTPS = typeof window !== 'undefined' && window.location.protocol === 'https:';
 const DEFAULT_HOST = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
 
 export const NOTIFICATION_BASE = (
-  import.meta.env.VITE_NOTIFICATION_BASE_URL || `http://${DEFAULT_HOST}:4005`
+  import.meta.env.VITE_NOTIFICATION_BASE_URL ||
+  (IS_HTTPS ? 'https://notification.amjil.net' : `http://${DEFAULT_HOST}:4005`)
 ).replace(/\/+$/, '');
 
 export interface NotificationTarget {

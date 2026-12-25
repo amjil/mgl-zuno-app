@@ -207,6 +207,13 @@ export interface CreatePostPayload {
   idempotencyKey?: string;
 }
 
+export interface WebPushSubscriptionPayload {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  expiration_time?: number | null;
+}
+
 export interface UpdateProfilePayload {
   username?: string;
   display_name?: string;
@@ -232,9 +239,11 @@ interface Envelope<T> {
   } | null;
 }
 
+const IS_HTTPS = typeof window !== 'undefined' && window.location.protocol === 'https:';
 const DEFAULT_HOST = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
 export const ZUNO_API_BASE = (
-  import.meta.env.VITE_ZUNO_API_URL || `http://${DEFAULT_HOST}:4006`
+  import.meta.env.VITE_ZUNO_API_URL ||
+  (IS_HTTPS ? 'https://zuno.amjil.net' : `http://${DEFAULT_HOST}:4006`)
 ).replace(/\/+$/, '');
 
 export function getLoginRedirectUrl(next = '/'): string {
@@ -811,5 +820,29 @@ export class ZunoApiClient {
       { body: payload, requireAuth: true },
     );
     return env.data;
+  }
+
+  // ---- Web Push ----
+
+  async getVapidKey(): Promise<{ enabled: boolean; public_key: string }> {
+    const env = await this.requestEnvelope<{ enabled: boolean; public_key: string }>(
+      'GET',
+      '/api/v1/push/vapid-key',
+    );
+    return env.data;
+  }
+
+  async savePushSubscription(payload: WebPushSubscriptionPayload): Promise<void> {
+    await this.requestEnvelope('POST', '/api/v1/push/subscriptions', {
+      body: payload,
+      requireAuth: true,
+    });
+  }
+
+  async deletePushSubscription(endpoint: string): Promise<void> {
+    await this.requestEnvelope('DELETE', '/api/v1/push/subscriptions', {
+      body: { endpoint },
+      requireAuth: true,
+    });
   }
 }

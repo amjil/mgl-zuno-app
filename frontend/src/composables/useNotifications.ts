@@ -15,9 +15,9 @@ export function useNotifications(options: {
 }) {
   const api = new NotificationApiClient(options.getAccessToken);
 
+  const APP_ID = 'zuno';
   const drawerOpen = ref(false);
   const mode = ref<NotifDrawerMode>('inbox');
-  const appFilter = ref('');
   const items = ref<NotificationItem[]>([]);
   const nextCursor = ref('');
   const loading = ref(false);
@@ -38,8 +38,8 @@ export function useNotifications(options: {
       return;
     }
     try {
-      const res = await api.unreadCount({});
-      totalUnread.value = res.total ?? 0;
+      const res = await api.unreadCount({ appId: APP_ID });
+      totalUnread.value = res.by_app?.[APP_ID] ?? res.total ?? 0;
     } catch {
       // Keep UI resilient if notification service is offline
     }
@@ -54,7 +54,7 @@ export function useNotifications(options: {
     }
     try {
       const res = await api.list({
-        appId: appFilter.value || undefined,
+        appId: APP_ID,
         limit: 25,
         cursor: reset ? undefined : nextCursor.value,
       });
@@ -146,8 +146,18 @@ export function useNotifications(options: {
     await refreshUnread();
   }
 
+  async function markIdRead(notificationId: string): Promise<void> {
+    const existing = items.value.find((n) => n.notification_id === notificationId);
+    if (existing) {
+      await markItemRead(existing);
+      return;
+    }
+    await api.markRead(notificationId).catch(() => {});
+    await refreshUnread();
+  }
+
   async function markAllRead(): Promise<void> {
-    await api.markReadAll(appFilter.value);
+    await api.markReadAll(APP_ID);
     for (const n of items.value) n.is_read = true;
     await refreshUnread();
   }
@@ -167,8 +177,9 @@ export function useNotifications(options: {
     stopStream = api.connectStream({
       onConnected: () => void refreshUnread(),
       onCreated: (evt) => {
+        if (evt.app_id !== APP_ID) return;
         totalUnread.value += 1;
-        if (drawerOpen.value && (!appFilter.value || appFilter.value === evt.app_id)) {
+        if (drawerOpen.value) {
           items.value = [
             {
               notification_id: evt.notification_id,
@@ -210,12 +221,6 @@ export function useNotifications(options: {
     { immediate: true },
   );
 
-  watch(appFilter, () => {
-    if (drawerOpen.value && mode.value === 'inbox') {
-      void loadInbox(true);
-    }
-  });
-
   onBeforeUnmount(() => {
     stopStream?.();
     stopStream = null;
@@ -224,7 +229,6 @@ export function useNotifications(options: {
   return {
     drawerOpen,
     mode,
-    appFilter,
     items,
     nextCursor,
     loading,
@@ -241,6 +245,7 @@ export function useNotifications(options: {
     resolvePref,
     togglePref,
     markItemRead,
+    markIdRead,
     markAllRead,
     deleteItem,
   };

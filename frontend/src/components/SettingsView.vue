@@ -7,11 +7,18 @@ defineProps<{
   canInstall: boolean;
   isStandalone: boolean;
   isIosSafari: boolean;
+  pushSupported: boolean;
+  pushServerEnabled: boolean;
+  pushPermission: NotificationPermission;
+  pushSubscribed: boolean;
+  pushBusy: boolean;
+  pushError?: string;
 }>();
 
 const emit = defineEmits<{
   toggleTheme: [];
   installApp: [];
+  togglePush: [];
   editProfile: [];
   openBlocks: [];
   openMutes: [];
@@ -42,6 +49,36 @@ const emit = defineEmits<{
     <p v-else class="zuno-report-desc mn-text">
       Safari · Share → Add to Home Screen
     </p>
+  </section>
+
+  <section class="zuno-settings-card">
+    <h3 class="zuno-trending-title mn-text">ᠲᠦᠯᠬᠢᠬᠦ ᠮᠡᠳᠡᠭᠳᠡᠯ</h3>
+
+    <p v-if="isIosSafari && !isStandalone" class="zuno-report-desc">
+      iOS: Add to Home Screen first to enable Push
+    </p>
+    <p v-else-if="!pushSupported" class="zuno-report-desc">
+      Web Push not supported in this browser
+    </p>
+    <p v-else-if="!pushServerEnabled" class="zuno-report-desc">
+      VAPID push not enabled on server
+    </p>
+    <template v-else>
+      <button
+        type="button"
+        class="zuno-vbtn mn-text"
+        :class="{ primary: pushSubscribed }"
+        :disabled="pushBusy || pushPermission === 'denied'"
+        @click="emit('togglePush')"
+      >
+        {{ pushBusy ? '…' : pushSubscribed ? 'ᠨᠡᠭᠡᠭᠡᠯᠲᠡᠲᠡᠢ' : 'ᠬᠠᠭᠠᠯᠲᠠᠲᠠᠢ' }}
+      </button>
+      <p v-if="pushPermission === 'denied'" class="zuno-sheet-error">
+        Browser notification permission is blocked
+      </p>
+    </template>
+
+    <p v-if="pushError" class="zuno-sheet-error" role="alert">{{ pushError }}</p>
   </section>
 
   <section class="zuno-settings-card">
