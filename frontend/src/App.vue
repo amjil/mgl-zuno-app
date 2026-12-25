@@ -8,7 +8,6 @@ import type { NotificationItem } from './api/notifications';
 import {
   ZunoApiClient,
   type BlockedUser,
-  type ExploreSort,
   type ExternalRef,
   type HashtagItem,
   type MutedUser,
@@ -44,13 +43,16 @@ import {
   saveFeedCache,
 } from './utils/offlineCache';
 
+type FeedTab = 'following' | 'latest' | 'popular';
+
 const auth = useAuth();
 const api = new ZunoApiClient(auth.getOptionalAccessToken);
 const pwa = usePwa();
 const webPush = useWebPush({ api, user: auth.user });
 const composeInitialText = ref('');
 
-const activeView = ref<NavTab>('explore');
+const activeView = ref<NavTab>('feed');
+const feedTab = ref<FeedTab>('latest');
 const feedItems = ref<PostItem[]>([]);
 const feedCursor = ref('');
 const feedHasMore = ref(false);
@@ -115,7 +117,6 @@ const unblockingId = ref('');
 const theme = ref<'light' | 'dark'>(
   typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
 );
-const exploreSort = ref<ExploreSort>('latest');
 const suggestedUsers = ref<UserSearchCard[]>([]);
 
 const bookmarksItems = ref<PostItem[]>([]);
@@ -148,6 +149,7 @@ const notif = useNotifications({
   getAccessToken: auth.getOptionalAccessToken,
   onIncoming: (title, body) => showToast(body ? `${title} — ${body}` : title),
 });
+
 const isOnMessagesPage = computed(() => activeView.value === 'messages');
 
 const chat = useZunoChat({
@@ -161,6 +163,7 @@ const chat = useZunoChat({
     showToast(preview ? `ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ — ${preview}` : 'ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ');
   },
 });
+
 const messagePeerUserId = ref('');
 let viewSeq = 0;
 
@@ -186,15 +189,14 @@ function handleBack(): void {
     window.history.back();
     return;
   }
-  handleNavigate(auth.user.value ? 'following' : 'explore');
+  handleNavigate('feed');
 }
 
 const streamRef = ref<HTMLElement | null>(null);
 
 const canPullRefresh = computed(
   () =>
-    activeView.value === 'explore' ||
-    activeView.value === 'following' ||
+    activeView.value === 'feed' ||
     activeView.value === 'hashtag' ||
     activeView.value === 'post' ||
     activeView.value === 'profile' ||
@@ -202,10 +204,8 @@ const canPullRefresh = computed(
 );
 
 async function refreshCurrentView(): Promise<void> {
-  if (activeView.value === 'explore') {
-    await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
-  } else if (activeView.value === 'following') {
-    await loadFeed('following', true);
+  if (activeView.value === 'feed') {
+    await openFeedTab(feedTab.value, false);
   } else if (activeView.value === 'bookmarks') {
     await loadBookmarks(true);
   } else if (activeView.value === 'hashtag' && activeHashtagName.value) {
@@ -269,15 +269,31 @@ async function refreshTrending(): Promise<void> {
   }
 }
 
-async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<void> {
+async function refreshSuggested(): Promise<void> {
+  try {
+    suggestedUsers.value = await api.getSuggestedUsers(6);
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function loadFeed(tab: FeedTab = feedTab.value, reset = true): Promise<void> {
+  if (tab === 'following' && !auth.user.value) {
+    auth.login();
+    return;
+  }
+
   let seq: number;
   let usedCache = false;
-  const useCacheSlot = kind === 'following' || exploreSort.value === 'latest';
+  const cacheKind = tab === 'following' ? 'following' : 'explore';
+  const useCacheSlot = tab === 'following' || tab === 'latest';
+
   if (reset) {
     seq = ++viewSeq;
-    activeView.value = kind;
+    activeView.value = 'feed';
+    feedTab.value = tab;
     feedCursor.value = '';
-    const cached = useCacheSlot ? loadFeedCache(auth.user.value?.user_id, kind) : [];
+    const cached = useCacheSlot ? loadFeedCache(auth.user.value?.user_id, cacheKind) : [];
     if (cached.length > 0) {
       feedItems.value = cached;
       feedLoading.value = false;
@@ -294,16 +310,21 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
 
   try {
     const res =
-      kind === 'following'
+      tab === 'following'
         ? await api.getFollowingFeed(reset ? '' : feedCursor.value, 20)
-        : await api.getExploreFeed(reset ? '' : feedCursor.value, 20, exploreSort.value, '30d');
+        : await api.getExploreFeed(
+            reset ? '' : feedCursor.value,
+            20,
+            tab === 'popular' ? 'popular' : 'latest',
+            '30d',
+          );
     if (seq !== viewSeq) return;
 
     feedItems.value = reset ? res.items : [...feedItems.value, ...res.items];
     feedCursor.value = res.nextCursor;
     feedHasMore.value = res.hasMore;
     if (reset && useCacheSlot) {
-      saveFeedCache(auth.user.value?.user_id, kind, res.items);
+      saveFeedCache(auth.user.value?.user_id, cacheKind, res.items);
     }
   } catch (err) {
     if (seq !== viewSeq) return;
@@ -318,6 +339,25 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
       feedLoadingMore.value = false;
     }
   }
+}
+
+async function openFeedTab(tab: FeedTab, pushUrl = true): Promise<void> {
+  if (tab === 'following' && !auth.user.value) {
+    auth.login();
+    return;
+  }
+  if (pushUrl) {
+    pushPath(tab === 'following' ? '/home' : '/explore');
+  }
+  if (tab === 'following') {
+    await loadFeed('following', true);
+    return;
+  }
+  await Promise.all([loadFeed(tab, true), refreshTrending(), refreshSuggested()]);
+}
+
+function selectFeedTab(tab: FeedTab): void {
+  void openFeedTab(tab, true);
 }
 
 async function openPostDetail(postOrId: PostItem | string, pushUrl = true): Promise<void> {
@@ -507,19 +547,6 @@ function toggleTheme(): void {
   }
 }
 
-async function loadExploreSort(sort: ExploreSort): Promise<void> {
-  exploreSort.value = sort;
-  await loadFeed('explore', true);
-}
-
-async function refreshSuggested(): Promise<void> {
-  try {
-    suggestedUsers.value = await api.getSuggestedUsers(6);
-  } catch {
-    // Non-fatal
-  }
-}
-
 async function loadBookmarks(reset = true): Promise<void> {
   if (!auth.user.value) {
     auth.login();
@@ -554,18 +581,12 @@ async function loadBookmarks(reset = true): Promise<void> {
 }
 
 function handleNavigate(
-  tab: 'explore' | 'following' | 'search' | 'bookmarks' | 'settings' | 'admin' | 'profile' | 'messages',
+  tab: 'feed' | 'search' | 'bookmarks' | 'settings' | 'admin' | 'profile' | 'messages',
 ): void {
-  if (tab === 'explore') {
-    pushPath('/explore');
-    void Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
-  } else if (tab === 'following') {
-    if (!auth.user.value) {
-      auth.login();
-      return;
-    }
-    pushPath('/home');
-    void loadFeed('following', true);
+  if (tab === 'feed') {
+    const targetTab: FeedTab =
+      feedTab.value === 'following' && !auth.user.value ? 'latest' : feedTab.value;
+    void openFeedTab(targetTab, true);
   } else if (tab === 'search') {
     activeView.value = 'search';
     pushPath('/search');
@@ -752,7 +773,7 @@ async function handleSubmitPost(payload: {
       ...p,
       repost_count: p.repost_count + 1,
     }));
-    if (activeView.value === 'following' || (activeView.value === 'explore' && created.visibility === 'public')) {
+    if (activeView.value === 'feed' && (feedTab.value === 'following' || created.visibility === 'public')) {
       feedItems.value = [created, ...feedItems.value.filter((p) => p.post_id !== created.post_id)];
     }
     if (
@@ -775,7 +796,7 @@ async function handleSubmitPost(payload: {
     idempotencyKey: payload.idempotencyKey,
   });
 
-  if (activeView.value === 'following' || (activeView.value === 'explore' && created.visibility === 'public')) {
+  if (activeView.value === 'feed' && (feedTab.value === 'following' || created.visibility === 'public')) {
     feedItems.value = [created, ...feedItems.value.filter((p) => p.post_id !== created.post_id)];
   }
   if (
@@ -872,7 +893,7 @@ async function confirmDeletePost(): Promise<void> {
       }));
     }
     if (detailPost.value?.post_id === target.post_id) {
-      handleNavigate(auth.user.value ? 'following' : 'explore');
+      handleNavigate('feed');
     }
     deleteCandidate.value = null;
     showToast('Post deleted');
@@ -1126,9 +1147,9 @@ async function navigateByPath(rawPath: string): Promise<void> {
   } else if (path === '/search') {
     handleNavigate('search');
   } else if (path === '/home') {
-    handleNavigate('following');
+    await openFeedTab(auth.user.value ? 'following' : 'latest', true);
   } else {
-    handleNavigate('explore');
+    await openFeedTab('latest', true);
   }
 }
 
@@ -1157,7 +1178,7 @@ function onServiceWorkerMessage(event: MessageEvent): void {
   void navigateByPath(data.url || '/');
 }
 
-// Keep OS PWA app icon badge synchronized with notification + chat unread
+// Keep OS PWA app icon badge synchronized with notifications + unread chat messages
 watch(
   () => notif.totalUnread.value + chat.totalUnread.value,
   (count) => {
@@ -1181,11 +1202,10 @@ async function handleLogout(): Promise<void> {
   postToServiceWorker({ type: 'CLEAR_BADGE' });
   clearAuthenticatedFeedCaches();
   await auth.logout();
-  pushPath('/explore');
   try {
     localStorage.removeItem(LAST_PATH_KEY);
   } catch {}
-  await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
+  await openFeedTab('latest', true);
 }
 
 async function routeFromLocation(): Promise<void> {
@@ -1233,7 +1253,7 @@ async function routeFromLocation(): Promise<void> {
       return;
     }
     if (!auth.user.value.is_admin) {
-      await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
+      await openFeedTab('latest', false);
       return;
     }
     activeView.value = 'admin';
@@ -1247,15 +1267,11 @@ async function routeFromLocation(): Promise<void> {
     activeView.value = 'messages';
     return;
   }
-  if (path === '/home' && auth.user.value) {
-    await loadFeed('following', true);
+  if ((path === '/home' || path === '/') && auth.user.value) {
+    await openFeedTab('following', false);
     return;
   }
-  if (path === '/' && auth.user.value) {
-    await loadFeed('following', true);
-    return;
-  }
-  await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
+  await openFeedTab('latest', false);
 }
 
 function onGlobalKeydown(e: KeyboardEvent): void {
@@ -1405,9 +1421,9 @@ onBeforeUnmount(() => {
       data-mn-drag
     >
       <div class="mn-surface-inner mn-columns zuno-stream-inner">
-        <!-- Explore / Following Feed -->
-        <template v-if="activeView === 'explore' || activeView === 'following'">
-          <section v-if="!auth.user.value && activeView === 'explore'" class="zuno-hero-card">
+        <!-- Unified Home / Explore 3-Tab Feed -->
+        <template v-if="activeView === 'feed'">
+          <section v-if="!auth.user.value" class="zuno-hero-card">
             <div class="zuno-hero-badge mn-text">ᠵ</div>
             <h2 class="zuno-hero-title mn-text">ᠵᠦᠨᠣ · Zuno</h2>
             <p class="zuno-hero-sub">Таны дуу хоолой. Таны ертөнц.</p>
@@ -1416,27 +1432,38 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
-          <section v-if="activeView === 'explore'" class="zuno-explore-sort">
+          <section class="zuno-explore-sort" role="tablist">
             <button
               type="button"
+              role="tab"
               class="zuno-tab-btn mn-text"
-              :class="{ active: exploreSort === 'latest' }"
-              @click="loadExploreSort('latest')"
+              :class="{ active: feedTab === 'following' }"
+              @click="selectFeedTab('following')"
+            >
+              ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="zuno-tab-btn mn-text"
+              :class="{ active: feedTab === 'latest' }"
+              @click="selectFeedTab('latest')"
             >
               ᠰᠢᠨ᠎ᠡ
             </button>
             <button
               type="button"
+              role="tab"
               class="zuno-tab-btn mn-text"
-              :class="{ active: exploreSort === 'popular' }"
-              @click="loadExploreSort('popular')"
+              :class="{ active: feedTab === 'popular' }"
+              @click="selectFeedTab('popular')"
             >
               ᠬᠠᠯᠠᠭᠤᠨ
             </button>
           </section>
 
           <section
-            v-if="activeView === 'explore' && trendingTags.length > 0"
+            v-if="feedTab !== 'following' && trendingTags.length > 0"
             class="zuno-trending-card"
           >
             <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
@@ -1455,7 +1482,7 @@ onBeforeUnmount(() => {
           </section>
 
           <section
-            v-if="activeView === 'explore' && suggestedUsers.length > 0"
+            v-if="feedTab !== 'following' && suggestedUsers.length > 0"
             class="zuno-trending-card"
           >
             <h3 class="zuno-trending-title mn-text">ᠰᠠᠨᠠᠭᠳᠠᠬᠤ</h3>
@@ -1480,16 +1507,16 @@ onBeforeUnmount(() => {
           <div v-else-if="feedItems.length === 0" class="zuno-empty-card">
             <span class="mn-text">
               {{
-                activeView === 'following'
+                feedTab === 'following'
                   ? 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ\u202Fᠶᠢᠨ ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ'
                   : 'ᠨᠡᠢᠲᠡᠯᠡᠯ ᠦᠭᠡᠢ'
               }}
             </span>
             <button
-              v-if="activeView === 'following'"
+              v-if="feedTab === 'following'"
               type="button"
               class="zuno-vbtn primary mn-text"
-              @click="handleNavigate('explore')"
+              @click="selectFeedTab('latest')"
             >
               ᠨᠡᠭᠡᠭᠡᠬᠦ
             </button>
@@ -1522,7 +1549,7 @@ onBeforeUnmount(() => {
             type="button"
             class="zuno-vbtn zuno-load-more mn-text"
             :disabled="feedLoadingMore"
-            @click="loadFeed(activeView, false)"
+            @click="loadFeed(feedTab, false)"
           >
             {{ feedLoadingMore ? '…' : 'ᠨᠡᠮᠡᠵᠦ ᠦᠵᠡᠬᠦ' }}
           </button>
