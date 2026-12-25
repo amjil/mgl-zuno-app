@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BlockedUser } from '../api/zuno';
+import AvatarInitial from './AvatarInitial.vue';
 
 defineProps<{
   items: BlockedUser[];
@@ -31,7 +32,7 @@ function isMongolian(text: string): boolean {
         <article v-for="u in items" :key="u.user_id" class="zuno-block-card">
           <div class="zuno-post-avatar">
             <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
-            <span v-else>{{ Array.from((u.display_name || u.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+            <AvatarInitial v-else :name="u.display_name || u.username" />
           </div>
           <span
             class="zuno-post-author"

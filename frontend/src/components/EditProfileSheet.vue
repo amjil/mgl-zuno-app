@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref } from 'vue';
 import type { UpdateProfilePayload, UserProfile } from '../api/zuno';
 import { uploadZunoImage } from '../api/storage';
 import VerticalTextInput from './VerticalTextInput.vue';
+import AvatarInitial from './AvatarInitial.vue';
 
 type InputHandle = InstanceType<typeof VerticalTextInput> | null;
 
@@ -161,7 +162,7 @@ onBeforeUnmount(() => {
             @click="fileInputRef?.click()"
           >
             <img v-if="avatarPreview" :src="avatarPreview" alt="" />
-            <span v-else>{{ Array.from((displayName || username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+            <AvatarInitial v-else :name="displayName || username" />
           </button>
           <span class="zuno-vform-label mn-text">ᠵᠢᠷᠤᠭ ᠰᠣᠯᠢᠬᠤ</span>
         </div>

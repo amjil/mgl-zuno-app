@@ -9,6 +9,7 @@ import type {
 } from '../api/zuno';
 import VerticalTextInput from './VerticalTextInput.vue';
 import PostCard from './PostCard.vue';
+import AvatarInitial from './AvatarInitial.vue';
 
 export type SearchTab = 'posts' | 'users' | 'hashtags';
 
@@ -376,7 +377,7 @@ onBeforeUnmount(cancelPending);
     >
       <div class="zuno-post-avatar">
         <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
-        <span v-else>{{ Array.from((u.display_name || u.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+        <AvatarInitial v-else :name="u.display_name || u.username" />
       </div>
       <div class="zuno-user-card__info">
         <span

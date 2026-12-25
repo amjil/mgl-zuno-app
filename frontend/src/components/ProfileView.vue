@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { PostItem, UserCard, UserProfile } from '../api/zuno';
 import PostCard from './PostCard.vue';
+import AvatarInitial from './AvatarInitial.vue';
 
 export type ProfileTab = 'posts' | 'followers' | 'following';
 
@@ -65,7 +66,7 @@ function isMongolian(text: string): boolean {
       <div class="zuno-profile-top">
         <div class="zuno-profile-avatar">
           <img v-if="profile.avatar_url" :src="profile.avatar_url" alt="" />
-          <span v-else>{{ Array.from((profile.display_name || profile.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+          <AvatarInitial v-else :name="profile.display_name || profile.username" />
         </div>
 
         <div class="zuno-profile-top-actions">
@@ -267,7 +268,7 @@ function isMongolian(text: string): boolean {
       >
         <div class="zuno-post-avatar">
           <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
-          <span v-else>{{ Array.from((u.display_name || u.username || 'Z').trim())[0]?.toUpperCase() || 'Z' }}</span>
+          <AvatarInitial v-else :name="u.display_name || u.username" />
         </div>
         <div class="zuno-user-card__info">
           <span

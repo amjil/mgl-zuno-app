@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { UserProfile } from '../api/zuno';
+import AvatarInitial from './AvatarInitial.vue';
 
 export type NavTab =
   | 'explore'
@@ -28,11 +29,6 @@ const emit = defineEmits<{
   login: [];
   logout: [];
 }>();
-
-const userInitial = computed(() => {
-  const s = (props.user?.display_name || props.user?.username || 'Z').trim();
-  return Array.from(s)[0]?.toUpperCase() || 'Z';
-});
 
 const unreadLabel = computed(() => {
   const n = props.unreadCount ?? 0;
@@ -181,7 +177,7 @@ const unreadLabel = computed(() => {
           @click="emit('navigate', 'profile')"
         >
           <img v-if="user.avatar_url" :src="user.avatar_url" alt="" />
-          <span v-else>{{ userInitial }}</span>
+          <AvatarInitial v-else :name="user.display_name || user.username" />
         </button>
 
         <button

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { PostItem } from '../api/zuno';
 import { tokenizePostText } from '../utils/postText';
+import AvatarInitial from './AvatarInitial.vue';
 
 const AVATAR_PALETTE = ['#2563eb', '#4f46e5', '#0284c7', '#7c3aed', '#0d9488'];
 
@@ -35,10 +36,6 @@ const isMine = computed(
 
 const authorName = computed(
   () => props.post.author?.display_name || props.post.author?.username || 'user',
-);
-
-const authorInitial = computed(
-  () => Array.from(authorName.value.trim())[0]?.toUpperCase() || 'Z',
 );
 
 const avatarBg = computed(() => {
@@ -105,7 +102,7 @@ function openImage(index: number): void {
         @click.stop="emit('openProfile', post.author.username)"
       >
         <img v-if="post.author?.avatar_url" :src="post.author.avatar_url" alt="" />
-        <span v-else>{{ authorInitial }}</span>
+        <AvatarInitial v-else :name="authorName" />
       </button>
 
       <button

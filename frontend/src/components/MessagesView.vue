@@ -10,6 +10,7 @@ import type { GroupInfo, GroupQuota, UserProfile, ZunoApiClient } from '../api/z
 import VerticalTextInput from './VerticalTextInput.vue';
 import CreateGroupSheet from './CreateGroupSheet.vue';
 import GroupMembersSheet from './GroupMembersSheet.vue';
+import AvatarInitial from './AvatarInitial.vue';
 import { MESSAGING_BASE } from '../config/endpoints';
 
 const AVATAR_PALETTE = ['#2563eb', '#4f46e5', '#0284c7', '#7c3aed', '#0d9488'];
@@ -45,7 +46,7 @@ const sending = ref(false);
 const timelineRef = ref<HTMLElement | null>(null);
 const composerInputRef = ref<InstanceType<typeof VerticalTextInput> | null>(null);
 
-// 移动端默认收起输入框，桌面宽屏由 CSS 保持展开
+// Collapse the composer by default on mobile; desktop CSS keeps it expanded
 const composerCollapsed = ref(true);
 const hasDraft = computed(() => draft.value.trim().length > 0);
 
@@ -187,10 +188,6 @@ const dayGroups = computed<DayGroup[]>(() => {
 
 function isMongolian(text: string): boolean {
   return /[\u1800-\u18AF]/.test(text);
-}
-
-function avatarInitial(label: string): string {
-  return Array.from(label.trim())[0]?.toUpperCase() || 'Z';
 }
 
 function avatarColor(id: string): string {
@@ -540,7 +537,7 @@ onMounted(async () => {
               :src="peerByConv[conv.conversation_id].avatar_url"
               alt=""
             />
-            <span v-else>{{ avatarInitial(conversationLabel(conv)) }}</span>
+            <AvatarInitial v-else :name="conversationLabel(conv)" />
           </span>
 
           <span v-if="conv.conversation_type === 'group'" class="zuno-ext-badge">GRP</span>
@@ -564,7 +561,7 @@ onMounted(async () => {
     <!-- Pane 2 & 3: Active Chat Workspace (Vertical Header + Scrollable Timeline + Right-Docked Composer) -->
     <section class="zuno-dm-main">
       <template v-if="activeConv">
-        <!-- 移动端对话页左上角唯一悬浮返回按钮 -->
+        <!-- Only floating back button on the mobile chat page, top-left -->
         <button
           type="button"
           class="zuno-dm-float-back"
@@ -577,7 +574,7 @@ onMounted(async () => {
           </svg>
         </button>
 
-        <!-- 群聊成员精简入口（左下角，仅群聊显示） -->
+        <!-- Compact group-members entry, bottom-left, group chats only -->
         <button
           v-if="isActiveGroup"
           type="button"
@@ -622,7 +619,7 @@ onMounted(async () => {
               :style="{ background: activePeer.avatar_url ? 'transparent' : avatarColor(activePeer.user_id) }"
             >
               <img v-if="activePeer.avatar_url" :src="activePeer.avatar_url" alt="" />
-              <span v-else>{{ avatarInitial(activePeer.display_name || activePeer.username) }}</span>
+              <AvatarInitial v-else :name="activePeer.display_name || activePeer.username" />
             </span>
             <span
               class="zuno-dm-chat-title"
@@ -710,7 +707,7 @@ onMounted(async () => {
                       :src="senderProfile(msg.sender_id)!.avatar_url"
                       alt=""
                     />
-                    <span v-else>{{ avatarInitial(senderLabel(msg.sender_id)) }}</span>
+                    <AvatarInitial v-else :name="senderLabel(msg.sender_id)" />
                   </button>
 
                   <button
@@ -804,7 +801,7 @@ onMounted(async () => {
           </div>
         </section>
 
-        <!-- 移动端收起态右下角悬浮展开按钮 -->
+        <!-- Floating expand button at the bottom-right when the mobile composer is collapsed -->
         <button
           v-if="composerCollapsed"
           type="button"

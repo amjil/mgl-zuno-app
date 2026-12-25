@@ -3372,12 +3372,12 @@ mgl-emoji-picker {
     pointer-events: none;
   }
 
-  /* 留出右下角悬浮按钮空间，避免遮挡最新消息 */
+  /* Leave room for the bottom-right FAB so it does not cover the latest messages */
   .zuno-dm-timeline-inner {
     padding-block-end: 4.25rem;
   }
 
-  /* 虚拟键盘弹起时隐藏所有左边栏，释放完整阅读与输入宽度 */
+  /* Hide left rails while the virtual keyboard is open to free reading and input width */
   :root.zuno-kb-open .zuno-nav-rail,
   :root.zuno-kb-open .zuno-dm-chat-bar {
     display: none;
@@ -3409,7 +3409,7 @@ mgl-emoji-picker {
 }
 
 @media (max-width: 768px) {
-  /* 进入具体对话页即隐藏全部左边栏 */
+  /* Hide all left rails once a conversation is open */
   :root.zuno-dm-chat-open .zuno-nav-rail,
   .zuno-dm-shell.is-mobile-chat .zuno-dm-chat-bar {
     display: none;
@@ -3468,12 +3468,12 @@ mgl-emoji-picker {
     cursor: pointer;
   }
 
-  /* 键盘弹起时收起左下角群成员入口，保持输入区清爽 */
+  /* Hide the bottom-left group-members entry while the keyboard is open */
   :root.zuno-kb-open .zuno-dm-float-members {
     display: none;
   }
 
-  /* 左边缘留白，避免最左侧消息贴在返回按钮下方 */
+  /* Pad the left edge so the first messages do not sit under the back button */
   .zuno-dm-shell.is-mobile-chat .zuno-dm-timeline-inner {
     padding-block-start: calc(3.35rem + var(--mn-safe-left, 0px));
   }
@@ -3534,4 +3534,54 @@ mgl-emoji-picker {
   .zuno-float-back {
     left: calc(3.95rem + var(--mn-safe-left, 0px));
   }
+}
+
+html,
+button,
+a,
+[role="button"],
+[role="switch"],
+[role="tab"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--mn-accent);
+  outline-offset: 2px;
+}
+
+.zuno-brand-btn:active:not(:disabled),
+.zuno-rail-btn:active:not(:disabled),
+.zuno-avatar-btn:active:not(:disabled),
+.zuno-icon-btn:active:not(:disabled),
+.zuno-vbtn:active:not(:disabled),
+.zuno-sheet-btn:active:not(:disabled),
+.zuno-tab-btn:active:not(:disabled),
+.zuno-act-btn:active:not(:disabled),
+.zuno-tag-chip:active:not(:disabled),
+.zuno-stat-pill:active:not(:disabled),
+.zuno-dm-item:active:not(:disabled),
+.zuno-pref-row:active:not(:disabled) {
+  transform: scale(0.96);
+  opacity: 0.85;
+}
+
+.zuno-avatar-mn {
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  font-family: var(--mn-font-script);
+  font-weight: 400;
+  font-size: 1.35em;
+  line-height: 1;
+  letter-spacing: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
