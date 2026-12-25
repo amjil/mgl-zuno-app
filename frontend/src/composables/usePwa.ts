@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import { registerSW } from 'virtual:pwa-register';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -20,12 +20,16 @@ function detectStandalone(): boolean {
 function detectIosSafari(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator.userAgent;
-  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
   return isIOS && isSafari;
 }
 
-export function usePwa() {
+let sharedPwa: ReturnType<typeof createPwa> | null = null;
+
+function createPwa() {
   const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const needRefresh = ref(false);
   const offlineReady = ref(false);
@@ -35,26 +39,42 @@ export function usePwa() {
 
   let deferredPrompt: BeforeInstallPromptEvent | null = null;
   let updateSwFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
-  let updateTimer = 0;
 
-  function onOnline(): void {
-    isOnline.value = true;
-  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      isOnline.value = true;
+    });
+    window.addEventListener('offline', () => {
+      isOnline.value = false;
+    });
+    window.addEventListener('beforeinstallprompt', (e: Event) => {
+      e.preventDefault();
+      deferredPrompt = e as BeforeInstallPromptEvent;
+      canInstall.value = true;
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredPrompt = null;
+      canInstall.value = false;
+      isStandalone.value = true;
+    });
 
-  function onOffline(): void {
-    isOnline.value = false;
-  }
-
-  function onBeforeInstallPrompt(e: Event): void {
-    e.preventDefault();
-    deferredPrompt = e as BeforeInstallPromptEvent;
-    canInstall.value = true;
-  }
-
-  function onAppInstalled(): void {
-    deferredPrompt = null;
-    canInstall.value = false;
-    isStandalone.value = true;
+    updateSwFn = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        needRefresh.value = true;
+      },
+      onOfflineReady() {
+        offlineReady.value = true;
+      },
+      onRegisteredSW(_swUrl, registration) {
+        if (!registration) return;
+        window.setInterval(() => {
+          if (document.visibilityState === 'visible' && navigator.onLine) {
+            void registration.update();
+          }
+        }, UPDATE_CHECK_INTERVAL_MS);
+      },
+    });
   }
 
   async function installApp(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
@@ -76,39 +96,6 @@ export function usePwa() {
     needRefresh.value = false;
   }
 
-  onMounted(() => {
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-    window.addEventListener('appinstalled', onAppInstalled);
-
-    updateSwFn = registerSW({
-      immediate: true,
-      onNeedRefresh() {
-        needRefresh.value = true;
-      },
-      onOfflineReady() {
-        offlineReady.value = true;
-      },
-      onRegisteredSW(_swUrl, registration) {
-        if (!registration) return;
-        updateTimer = window.setInterval(() => {
-          if (document.visibilityState === 'visible' && navigator.onLine) {
-            void registration.update();
-          }
-        }, UPDATE_CHECK_INTERVAL_MS);
-      },
-    });
-  });
-
-  onBeforeUnmount(() => {
-    window.removeEventListener('online', onOnline);
-    window.removeEventListener('offline', onOffline);
-    window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-    window.removeEventListener('appinstalled', onAppInstalled);
-    window.clearInterval(updateTimer);
-  });
-
   return {
     isOnline,
     needRefresh,
@@ -120,4 +107,9 @@ export function usePwa() {
     applyUpdate,
     dismissUpdate,
   };
+}
+
+export function usePwa() {
+  if (!sharedPwa) sharedPwa = createPwa();
+  return sharedPwa;
 }

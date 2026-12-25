@@ -36,6 +36,9 @@ export default defineConfig(({ mode }) => {
           scope: '/',
           display: 'standalone',
           orientation: 'any',
+          launch_handler: {
+            client_mode: ['focus-existing', 'auto'],
+          },
           theme_color: '#e4edf8',
           background_color: '#f8fbff',
           icons: [

@@ -2,14 +2,9 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MglIME } from 'mgl-web-ime';
 import MobileImeBar from './MobileImeBar.vue';
+import { IME_BASE } from '../config/endpoints';
 
 const STORAGE_KEY = 'zuno_use_builtin_ime';
-const IS_HTTPS = typeof window !== 'undefined' && window.location.protocol === 'https:';
-const DEFAULT_HOST = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
-const IME_BASE = (
-  import.meta.env.VITE_IME_BASE_URL ||
-  (IS_HTTPS ? 'https://ime.amjil.net' : `http://${DEFAULT_HOST}:3003`)
-).replace(/\/+$/, '');
 const IME_BAR_HEIGHT = 34;
 
 interface ActiveImeEntry {

@@ -69,21 +69,24 @@ export function useNotifications(options: {
   async function loadPreferences(): Promise<void> {
     if (!options.user.value) return;
     prefsLoading.value = true;
+    prefsError.value = '';
     try {
-      const res = await api.listPreferences('zuno');
+      const res = await api.listPreferences(APP_ID);
       preferences.value = res.items ?? [];
       if (res.mandatory_types?.length) mandatoryTypes.value = res.mandatory_types;
+    } catch (err) {
+      prefsError.value = err instanceof Error ? err.message : 'Failed to load preferences';
     } finally {
       prefsLoading.value = false;
     }
   }
 
   function resolvePref(notifType: string): { inbox: boolean; push: boolean } {
-    const wild = preferences.value.find((p) => p.app_id === 'zuno' && p.notification_type === '*');
+    const wild = preferences.value.find((p) => p.app_id === APP_ID && p.notification_type === '*');
     const exact =
       notifType === '*'
         ? wild
-        : preferences.value.find((p) => p.app_id === 'zuno' && p.notification_type === notifType);
+        : preferences.value.find((p) => p.app_id === APP_ID && p.notification_type === notifType);
     return {
       inbox: exact ? exact.inbox_enabled : wild ? wild.inbox_enabled : true,
       push: exact ? exact.push_enabled : wild ? wild.push_enabled : true,
@@ -100,21 +103,21 @@ export function useNotifications(options: {
 
     const optimistic: NotificationPreference = {
       user_id: options.user.value?.user_id ?? '',
-      app_id: 'zuno',
+      app_id: APP_ID,
       notification_type: notifType,
       inbox_enabled: nextInbox,
       push_enabled: nextPush,
       updated_at: new Date().toISOString(),
     };
     const existingIdx = preferences.value.findIndex(
-      (p) => p.app_id === 'zuno' && p.notification_type === notifType,
+      (p) => p.app_id === APP_ID && p.notification_type === notifType,
     );
     if (existingIdx >= 0) preferences.value.splice(existingIdx, 1, optimistic);
     else preferences.value.push(optimistic);
 
     savingKey.value = `${notifType}:${field}`;
     try {
-      const saved = await api.upsertPreference('zuno', notifType, {
+      const saved = await api.upsertPreference(APP_ID, notifType, {
         inbox_enabled: nextInbox,
         push_enabled: nextPush,
       });
@@ -147,6 +150,7 @@ export function useNotifications(options: {
   }
 
   async function markIdRead(notificationId: string): Promise<void> {
+    if (!notificationId) return;
     const existing = items.value.find((n) => n.notification_id === notificationId);
     if (existing) {
       await markItemRead(existing);

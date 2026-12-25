@@ -3,6 +3,7 @@ import {
   fetchSession,
   getLoginRedirectUrl,
   logoutSession,
+  type SessionInfo,
   type UserProfile,
 } from '../api/zuno';
 
@@ -17,7 +18,13 @@ export function useAuth() {
   async function init(): Promise<boolean> {
     loading.value = true;
     try {
-      const sess = await fetchSession();
+      let sess: SessionInfo | null = null;
+      try {
+        sess = await fetchSession();
+      } catch {
+        await new Promise((r) => window.setTimeout(r, 600));
+        sess = await fetchSession();
+      }
       if (!sess) {
         user.value = null;
         accessToken = '';

@@ -2,13 +2,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { MessagingClient, type Conversation } from '@mgl-messaging';
 import type { PostItem, UserProfile, ZunoApiClient } from '../api/zuno';
-
-const IS_HTTPS = typeof window !== 'undefined' && window.location.protocol === 'https:';
-const DEFAULT_HOST = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
-const MESSAGING_BASE = (
-  import.meta.env.VITE_MESSAGING_URL ||
-  (IS_HTTPS ? 'https://messaging.amjil.net' : `http://${DEFAULT_HOST}:4003`)
-).replace(/\/+$/, '');
+import { MESSAGING_BASE } from '../config/endpoints';
 
 const props = defineProps<{
   post: PostItem;

@@ -1,3 +1,6 @@
+import { ZUNO_API_BASE } from '../config/endpoints';
+export { ZUNO_API_BASE };
+
 export interface UserProfile {
   user_id: string;
   username: string;
@@ -238,13 +241,6 @@ interface Envelope<T> {
     message: string;
   } | null;
 }
-
-const IS_HTTPS = typeof window !== 'undefined' && window.location.protocol === 'https:';
-const DEFAULT_HOST = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
-export const ZUNO_API_BASE = (
-  import.meta.env.VITE_ZUNO_API_URL ||
-  (IS_HTTPS ? 'https://zuno.amjil.net' : `http://${DEFAULT_HOST}:4006`)
-).replace(/\/+$/, '');
 
 export function getLoginRedirectUrl(next = '/'): string {
   return `${ZUNO_API_BASE}/auth/login?next=${encodeURIComponent(next)}`;

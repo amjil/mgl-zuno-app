@@ -18,7 +18,7 @@ installMongolianUI({
 try {
   if (localStorage.getItem('zuno_theme') === 'dark') {
     document.documentElement.dataset.theme = 'dark';
-    document.getElementById('zuno-theme-color')?.setAttribute('content', '#0f192d');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0f192d');
   }
 } catch {
   // Ignore storage access errors

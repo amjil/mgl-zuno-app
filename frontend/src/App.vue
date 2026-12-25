@@ -166,10 +166,31 @@ const headerTitle = computed(() => {
   return profileData.value?.display_name || profileData.value?.username || 'ᠨᠢᠭᠤᠷ';
 });
 
+const LAST_PATH_KEY = 'zuno_last_path';
+
+function saveLastPath(path: string): void {
+  if (!path || path === '/' || path.startsWith('/admin')) return;
+  try {
+    localStorage.setItem(LAST_PATH_KEY, path);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readLastPath(): string {
+  try {
+    const p = (localStorage.getItem(LAST_PATH_KEY) || '').trim();
+    return p.startsWith('/') && !p.startsWith('//') ? p : '';
+  } catch {
+    return '';
+  }
+}
+
 function pushPath(path: string): void {
   if (window.location.pathname !== path) {
     window.history.pushState({}, '', path);
   }
+  saveLastPath(path);
 }
 
 async function refreshTrending(): Promise<void> {
@@ -182,11 +203,20 @@ async function refreshTrending(): Promise<void> {
 
 async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<void> {
   let seq: number;
+  let usedCache = false;
   if (reset) {
     seq = ++viewSeq;
     activeView.value = kind;
-    feedLoading.value = true;
     feedCursor.value = '';
+    const cached = loadFeedCache(auth.user.value?.user_id, kind);
+    if (cached.length > 0) {
+      feedItems.value = cached;
+      feedLoading.value = false;
+      usedCache = true;
+    } else {
+      feedItems.value = [];
+      feedLoading.value = true;
+    }
   } else {
     if (!feedHasMore.value || feedLoadingMore.value) return;
     seq = viewSeq;
@@ -208,14 +238,9 @@ async function loadFeed(kind: 'explore' | 'following', reset = true): Promise<vo
     }
   } catch (err) {
     if (seq !== viewSeq) return;
-    if (reset) {
-      const cached = loadFeedCache(auth.user.value?.user_id, kind);
-      if (cached.length > 0) {
-        feedItems.value = cached;
-        feedHasMore.value = false;
-        showToast('Offline: showing cached posts');
-        return;
-      }
+    if (reset && usedCache) {
+      showToast('Offline: showing cached posts');
+      return;
     }
     showError(err);
   } finally {
@@ -404,7 +429,7 @@ function toggleTheme(): void {
   theme.value = theme.value === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = theme.value;
   document
-    .getElementById('zuno-theme-color')
+    .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', theme.value === 'dark' ? '#0f192d' : '#e4edf8');
   try {
     localStorage.setItem('zuno_theme', theme.value);
@@ -543,6 +568,9 @@ function openNotifications(): void {
   if (!auth.user.value) {
     auth.login();
     return;
+  }
+  if (notif.mode.value === 'preferences') {
+    void webPush.refreshState();
   }
   void notif.openDrawer();
 }
@@ -1085,6 +1113,9 @@ async function handleLogout(): Promise<void> {
   clearAuthenticatedFeedCaches();
   await auth.logout();
   pushPath('/explore');
+  try {
+    localStorage.removeItem(LAST_PATH_KEY);
+  } catch {}
   await Promise.all([loadFeed('explore', true), refreshTrending(), refreshSuggested()]);
 }
 
@@ -1191,6 +1222,17 @@ onMounted(async () => {
   const shareTitle = params.get('share_title')?.trim() || '';
   const shareText = params.get('share_text')?.trim() || '';
   const wantCompose = params.get('compose') === '1';
+
+  if (
+    pwa.isStandalone.value &&
+    window.location.pathname === '/' &&
+    !window.location.search
+  ) {
+    const last = readLastPath();
+    if (last && last !== '/') {
+      window.history.replaceState({}, '', last);
+    }
+  }
 
   await routeFromLocation();
 
@@ -1730,6 +1772,8 @@ onBeforeUnmount(() => {
       :saving-key="notif.savingKey.value"
       :mandatory-types="notif.mandatoryTypes.value"
       :resolve-pref="notif.resolvePref"
+      :is-standalone="pwa.isStandalone.value"
+      :is-ios-safari="pwa.isIosSafari.value"
       :push-supported="webPush.supported.value"
       :push-server-enabled="webPush.serverEnabled.value"
       :push-permission="webPush.permission.value"

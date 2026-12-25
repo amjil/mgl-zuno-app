@@ -23,11 +23,13 @@ const props = defineProps<{
   savingKey: string;
   mandatoryTypes: string[];
   resolvePref: (notifType: string) => { inbox: boolean; push: boolean };
-  pushSupported?: boolean;
-  pushServerEnabled?: boolean;
-  pushPermission?: NotificationPermission;
-  pushSubscribed?: boolean;
-  pushBusy?: boolean;
+  isStandalone: boolean;
+  isIosSafari: boolean;
+  pushSupported: boolean;
+  pushServerEnabled: boolean;
+  pushPermission: NotificationPermission;
+  pushSubscribed: boolean;
+  pushBusy: boolean;
   pushError?: string;
 }>();
 
@@ -150,11 +152,14 @@ function isMandatory(notifType: string): boolean {
         <div v-else class="zuno-notif-prefs">
           <article class="zuno-pref-row">
             <span class="mn-text">ᠲᠦᠯᠬᠢᠬᠦ ᠮᠡᠳᠡᠭᠳᠡᠯ</span>
-            <p v-if="!pushSupported" class="zuno-report-desc">
-              Web Push not supported in this browser
+            <p v-if="isIosSafari && !isStandalone" class="zuno-report-desc">
+              iOS: Add to Home Screen first
+            </p>
+            <p v-else-if="!pushSupported" class="zuno-report-desc">
+              Web Push not supported
             </p>
             <p v-else-if="!pushServerEnabled" class="zuno-report-desc">
-              VAPID push not enabled on server
+              VAPID not enabled
             </p>
             <template v-else>
               <button
@@ -167,11 +172,12 @@ function isMandatory(notifType: string): boolean {
                 {{ pushBusy ? '…' : pushSubscribed ? 'ᠨᠡᠭᠡᠭᠡᠯᠲᠡᠲᠡᠢ' : 'ᠬᠠᠭᠠᠯᠲᠠᠲᠠᠢ' }}
               </button>
               <p v-if="pushPermission === 'denied'" class="zuno-sheet-error">
-                Browser notification permission is blocked
+                Blocked in browser
               </p>
             </template>
             <p v-if="pushError" class="zuno-sheet-error" role="alert">{{ pushError }}</p>
           </article>
+
           <article v-for="row in PREF_TYPES" :key="row.type" class="zuno-pref-row">
             <span class="mn-text">{{ row.label }}</span>
             <button
