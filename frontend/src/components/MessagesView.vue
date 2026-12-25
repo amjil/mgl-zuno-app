@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   useMessaging,
   type Conversation,
@@ -66,6 +66,22 @@ function handleMobileBack(): void {
   composerInputRef.value?.hideKeyboard();
   mobileShowChat.value = false;
 }
+
+watch(
+  mobileShowChat,
+  (open) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('zuno-dm-chat-open', open);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.remove('zuno-dm-chat-open');
+  }
+});
 
 let loadingOlder = false;
 let hasMoreOlder = true;
@@ -548,6 +564,34 @@ onMounted(async () => {
     <!-- Pane 2 & 3: Active Chat Workspace (Vertical Header + Scrollable Timeline + Right-Docked Composer) -->
     <section class="zuno-dm-main">
       <template v-if="activeConv">
+        <!-- 移动端对话页左上角唯一悬浮返回按钮 -->
+        <button
+          type="button"
+          class="zuno-dm-float-back"
+          aria-label="Back to conversations"
+          title="ᠪᠤᠴᠠᠬᠤ"
+          @click="handleMobileBack"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+
+        <!-- 群聊成员精简入口（左下角，仅群聊显示） -->
+        <button
+          v-if="isActiveGroup"
+          type="button"
+          class="zuno-dm-float-members"
+          :title="`Members (${activeMembers.length})`"
+          @click="handleOpenMembers"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+          </svg>
+          <span>{{ activeMembers.length }}</span>
+        </button>
+
         <!-- Vertical Chat Header Bar -->
         <header class="zuno-dm-chat-bar">
           <button

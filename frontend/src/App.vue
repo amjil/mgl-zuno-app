@@ -153,18 +153,21 @@ function showError(err: unknown): void {
   showToast(err instanceof Error ? err.message : String(err), 'error');
 }
 
-const headerTitle = computed(() => {
-  if (activeView.value === 'following') return 'ᠳᠠᠭᠠᠵᠤ ᠪᠠᠢᠭ᠎ᠠ';
-  if (activeView.value === 'explore') return 'ᠨᠡᠭᠡᠭᠡᠬᠦ';
-  if (activeView.value === 'search') return 'ᠬᠠᠢᠯᠲᠠ';
-  if (activeView.value === 'hashtag') return `#${activeHashtagMeta.value?.name || activeHashtagName.value}`;
-  if (activeView.value === 'post') return 'ᠨᠡᠢᠲᠡᠯᠡᠯ';
-  if (activeView.value === 'messages') return 'ᠵᠤᠷᠪᠤᠰ';
-  if (activeView.value === 'bookmarks') return 'ᠬᠠᠳᠠᠭᠠᠯᠠᠭᠰᠠᠨ';
-  if (activeView.value === 'settings') return 'ᠲᠣᠬᠢᠷᠠᠭᠤᠯᠭ᠎ᠠ';
-  if (activeView.value === 'admin') return 'ᠬᠢᠨᠠᠯᠲᠠ';
-  return profileData.value?.display_name || profileData.value?.username || 'ᠨᠢᠭᠤᠷ';
-});
+const showBackButton = computed(
+  () =>
+    activeView.value === 'post' ||
+    activeView.value === 'hashtag' ||
+    (activeView.value === 'profile' &&
+      profileData.value?.user_id !== auth.user.value?.user_id),
+);
+
+function handleBack(): void {
+  if (window.history.length > 1) {
+    window.history.back();
+    return;
+  }
+  handleNavigate(auth.user.value ? 'following' : 'explore');
+}
 
 const LAST_PATH_KEY = 'zuno_last_path';
 
@@ -1302,37 +1305,18 @@ onBeforeUnmount(() => {
       @logout="handleLogout"
     />
 
-    <!-- Vertical view title spine -->
-    <aside class="zuno-view-spine">
-      <button
-        v-if="activeView === 'post' || activeView === 'hashtag' || (activeView === 'profile' && profileData?.user_id !== auth.user.value?.user_id)"
-        type="button"
-        class="zuno-icon-btn"
-        title="Back"
-        @click="handleNavigate(auth.user.value ? 'following' : 'explore')"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="15 18 9 12 15 6" />
-        </svg>
-      </button>
-
-      <h1 class="zuno-view-title mn-text">{{ headerTitle }}</h1>
-
-      <div class="zuno-spine-tools">
-        <button
-          v-if="activeView === 'explore' || activeView === 'following'"
-          type="button"
-          class="zuno-icon-btn"
-          title="Refresh"
-          @click="loadFeed(activeView, true)"
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="23 4 23 10 17 10" />
-            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-          </svg>
-        </button>
-      </div>
-    </aside>
+    <button
+      v-if="showBackButton"
+      type="button"
+      class="zuno-float-back"
+      title="Back"
+      aria-label="Back"
+      @click="handleBack"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 18 9 12 15 6" />
+      </svg>
+    </button>
 
     <!-- Main vertical-lr horizontal scrolling reading surface -->
     <main class="mn-surface zuno-stream" data-mn-drag>

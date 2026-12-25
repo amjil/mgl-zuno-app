@@ -107,19 +107,6 @@ const unreadLabel = computed(() => {
       <button
         type="button"
         class="zuno-rail-btn"
-        :class="{ active: activeTab === 'profile' }"
-        title="ᠮᠢᠨᠦ ᠨᠢᠭᠤᠷ (Profile)"
-        @click="user ? emit('navigate', 'profile') : emit('login')"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-          <circle cx="12" cy="7" r="4" />
-        </svg>
-      </button>
-
-      <button
-        type="button"
-        class="zuno-rail-btn"
         :class="{ active: activeTab === 'search' }"
         title="ᠬᠠᠢᠯᠲᠠ (Search)"
         @click="emit('navigate', 'search')"
@@ -189,6 +176,7 @@ const unreadLabel = computed(() => {
         <button
           type="button"
           class="zuno-avatar-btn"
+          :class="{ active: activeTab === 'profile' }"
           :title="`${user.display_name} (@${user.username})`"
           @click="emit('navigate', 'profile')"
         >
