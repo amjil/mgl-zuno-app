@@ -125,7 +125,12 @@ const emit = defineEmits<{
     <div class="zuno-pref-card-head">
       <span class="zuno-pref-badge">ACCOUNT</span>
       <h3 class="zuno-pref-title mn-text">ᠪᠦᠷᠢᠳᠬᠡᠯ</h3>
-      <span class="zuno-pref-code">@{{ user.username }}</span>
+      <span
+        class="zuno-pref-code"
+        :class="{ 'mn-text is-mn-handle': /[\u1800-\u18AF]/.test(user.username) }"
+      >
+        @{{ user.username }}
+      </span>
     </div>
 
     <div class="zuno-settings-cols">

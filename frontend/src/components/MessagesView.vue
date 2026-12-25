@@ -65,6 +65,7 @@ async function expandComposer(shouldFocus = true): Promise<void> {
 
 function handleMobileBack(): void {
   composerInputRef.value?.hideKeyboard();
+  composerCollapsed.value = true;
   mobileShowChat.value = false;
 }
 
@@ -289,6 +290,10 @@ function conversationLabel(conv: Conversation): string {
 }
 
 async function selectConversation(convId: string, openOnMobile = true): Promise<void> {
+  if (convId !== activeConvId.value) {
+    composerInputRef.value?.hideKeyboard();
+    composerCollapsed.value = true;
+  }
   activeConvId.value = convId;
   hasMoreOlder = true;
   membersOpen.value = false;

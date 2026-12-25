@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import type { GroupInfo, GroupQuota, UserSearchCard, ZunoApiClient } from '../api/zuno';
 import VerticalTextInput from './VerticalTextInput.vue';
+
+type InputHandle = InstanceType<typeof VerticalTextInput> | null;
 
 const props = defineProps<{
   api: ZunoApiClient;
@@ -16,6 +18,8 @@ const emit = defineEmits<{
 
 const title = ref('');
 const memberQuery = ref('');
+const titleInputRef = ref<InputHandle>(null);
+const memberQueryInputRef = ref<InputHandle>(null);
 const searchResults = ref<UserSearchCard[]>([]);
 const selectedMembers = ref<UserSearchCard[]>([]);
 const searching = ref(false);
@@ -25,12 +29,9 @@ const error = ref('');
 let searchTimer = 0;
 let controller: AbortController | null = null;
 
-const canSubmit = computed(
-  () =>
-    !busy.value &&
-    Boolean(props.quota?.can_create) &&
-    title.value.trim().length > 0,
-);
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
 
 function isSelected(userId: string): boolean {
   return selectedMembers.value.some((m) => m.user_id === userId);
@@ -66,12 +67,22 @@ async function runUserSearch(): Promise<void> {
 }
 
 async function handleSubmit(): Promise<void> {
-  if (!canSubmit.value) return;
+  if (busy.value || !props.quota?.can_create) return;
+  await titleInputRef.value?.commitPending();
+  titleInputRef.value?.hideKeyboard();
+  memberQueryInputRef.value?.hideKeyboard();
+
+  const nextTitle = title.value.trim();
+  if (!nextTitle) {
+    error.value = 'Group title is required';
+    return;
+  }
+
   busy.value = true;
   error.value = '';
   try {
     const created = await props.api.createGroup({
-      title: title.value.trim(),
+      title: nextTitle,
       member_ids: selectedMembers.value.map((m) => m.user_id),
     });
     emit('created', created);
@@ -119,6 +130,7 @@ onBeforeUnmount(() => {
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠪᠦᠯᠦᠭ ᠦᠨ ᠨᠡᠷ᠎ᠡ</label>
           <VerticalTextInput
+            ref="titleInputRef"
             v-model="title"
             :disabled="busy || !quota?.can_create"
             :autofocus="true"
@@ -130,6 +142,7 @@ onBeforeUnmount(() => {
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠭᠡᠰᠢᠭᠦᠨ ᠨᠡᠮᠡᠬᠦ</label>
           <VerticalTextInput
+            ref="memberQueryInputRef"
             v-model="memberQuery"
             :disabled="busy || !quota?.can_create"
             placeholder="ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠬᠠᠢᠬᠤ…"
@@ -149,7 +162,9 @@ onBeforeUnmount(() => {
               class="zuno-tag-chip is-selected"
               @click="toggleMember(m)"
             >
-              <span class="mn-text">{{ m.display_name || m.username }}</span>
+              <span :class="isMongolian(m.display_name || m.username) ? 'mn-text' : 'is-sideways'">
+                {{ m.display_name || m.username }}
+              </span>
               <span>×</span>
             </button>
           </div>
@@ -169,8 +184,15 @@ onBeforeUnmount(() => {
               :class="{ 'is-selected': isSelected(u.user_id) }"
               @click="toggleMember(u)"
             >
-              <span class="mn-text">{{ u.display_name || u.username }}</span>
-              <span class="zuno-post-handle">@{{ u.username }}</span>
+              <span :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'">
+                {{ u.display_name || u.username }}
+              </span>
+              <span
+                class="zuno-post-handle"
+                :class="{ 'mn-text is-mn-handle': isMongolian(u.username) }"
+              >
+                @{{ u.username }}
+              </span>
               <span>{{ isSelected(u.user_id) ? '✓' : '+' }}</span>
             </button>
           </div>
@@ -183,7 +205,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="zuno-sheet-btn primary mn-text"
-          :disabled="!canSubmit"
+          :disabled="busy || !quota?.can_create"
+          @mousedown.prevent
           @click="handleSubmit"
         >
           {{ busy ? '…' : 'ᠦᠦᠰᠬᠡᠬᠦ' }}

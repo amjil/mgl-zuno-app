@@ -12,6 +12,7 @@ import PostCard from './PostCard.vue';
 import AvatarInitial from './AvatarInitial.vue';
 
 export type SearchTab = 'posts' | 'users' | 'hashtags';
+type InputHandle = InstanceType<typeof VerticalTextInput> | null;
 
 const props = defineProps<{
   currentUserId?: string;
@@ -50,6 +51,8 @@ const showAdvanced = ref(false);
 const filterAuthor = ref('');
 const filterHasMedia = ref(false);
 const filterRange = ref<'' | '7d' | '30d'>('');
+const queryInputRef = ref<InputHandle>(null);
+const authorInputRef = ref<InputHandle>(null);
 const loading = ref(false);
 const loadingMore = ref(false);
 const hasSearched = ref(false);
@@ -66,10 +69,6 @@ let activeController: AbortController | null = null;
 
 const hasPostFilters = computed(() =>
   Boolean(filterAuthor.value.trim() || filterHasMedia.value || filterRange.value),
-);
-
-const canRunSearch = computed(() =>
-  Boolean(query.value.trim() || (tab.value === 'posts' && hasPostFilters.value)),
 );
 
 function isMongolian(text: string): boolean {
@@ -160,6 +159,12 @@ async function runSearch(reset = true): Promise<void> {
   }
 }
 
+async function submitSearch(): Promise<void> {
+  await queryInputRef.value?.commitPending();
+  await authorInputRef.value?.commitPending();
+  await runSearch(true);
+}
+
 function selectTab(next: SearchTab): void {
   if (tab.value === next) return;
   cancelPending();
@@ -196,7 +201,6 @@ watch(query, () => {
     void runSearch(true);
     return;
   }
-  // Avoid flashing 400 error on posts while user has typed only 1 character
   if (tab.value === 'posts' && !hasPostFilters.value && Array.from(q).length < 2) {
     error.value = '';
     return;
@@ -252,18 +256,20 @@ onBeforeUnmount(cancelPending);
 
     <div class="zuno-search-input-box">
       <VerticalTextInput
+        ref="queryInputRef"
         v-model="query"
         :autofocus="true"
         placeholder="ᠬᠠᠢᠬᠤ ᠦᠭᠡ…"
-        @submit="runSearch(true)"
+        @submit="submitSearch"
       />
 
       <div class="zuno-search-actions">
         <button
           type="button"
           class="zuno-vbtn primary mn-text"
-          :disabled="loading || !canRunSearch"
-          @click="runSearch(true)"
+          :disabled="loading"
+          @mousedown.prevent
+          @click="submitSearch"
         >
           ᠬᠠᠢᠬᠤ
         </button>
@@ -280,10 +286,10 @@ onBeforeUnmount(cancelPending);
 
       <template v-if="tab === 'posts' && showAdvanced">
         <VerticalTextInput
+          ref="authorInputRef"
           v-model="filterAuthor"
-          :ascii-only="true"
           placeholder="@author"
-          @submit="runSearch(true)"
+          @submit="submitSearch"
         />
         <div class="zuno-search-actions">
           <button
@@ -386,7 +392,12 @@ onBeforeUnmount(cancelPending);
         >
           {{ u.display_name || u.username }}
         </span>
-        <span class="zuno-post-handle">@{{ u.username }}</span>
+        <span
+          class="zuno-post-handle"
+          :class="{ 'mn-text is-mn-handle': isMongolian(u.username) }"
+        >
+          @{{ u.username }}
+        </span>
         <p v-if="u.bio" class="zuno-user-card__bio mn-text">{{ u.bio }}</p>
       </div>
     </article>

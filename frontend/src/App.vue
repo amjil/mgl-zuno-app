@@ -162,8 +162,13 @@ const showBackButton = computed(
       profileData.value?.user_id !== auth.user.value?.user_id),
 );
 
+function currentNavDepth(): number {
+  const st = window.history.state as { zunoDepth?: unknown } | null;
+  return typeof st?.zunoDepth === 'number' && st.zunoDepth >= 0 ? st.zunoDepth : 0;
+}
+
 function handleBack(): void {
-  if (window.history.length > 1) {
+  if (currentNavDepth() > 0) {
     window.history.back();
     return;
   }
@@ -237,7 +242,7 @@ function readLastPath(): string {
 
 function pushPath(path: string): void {
   if (window.location.pathname !== path) {
-    window.history.pushState({}, '', path);
+    window.history.pushState({ zunoDepth: currentNavDepth() + 1 }, '', path);
   }
   saveLastPath(path);
 }
@@ -1280,7 +1285,7 @@ onMounted(async () => {
   ) {
     const last = readLastPath();
     if (last && last !== '/') {
-      window.history.replaceState({}, '', last);
+      window.history.replaceState({ zunoDepth: 0 }, '', last);
     }
   }
 
@@ -1296,7 +1301,7 @@ onMounted(async () => {
         excerpt: params.get('share_excerpt') || undefined,
       },
     });
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({ zunoDepth: currentNavDepth() }, '', window.location.pathname);
   } else if (shareUrl || shareText || shareTitle) {
     const isNomioUrl = /^https?:\/\/[^/]*nomio\.amjil\.net\//i.test(shareUrl);
     if (isNomioUrl) {
@@ -1313,10 +1318,10 @@ onMounted(async () => {
       const merged = [shareTitle, shareText, shareUrl].filter(Boolean).join('\n');
       openCompose({ initialText: merged });
     }
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({ zunoDepth: currentNavDepth() }, '', window.location.pathname);
   } else if (wantCompose && auth.user.value) {
     openCompose();
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({ zunoDepth: currentNavDepth() }, '', window.location.pathname);
   }
 });
 
@@ -1364,8 +1369,26 @@ onBeforeUnmount(() => {
       </svg>
     </button>
 
+    <!-- Dedicated 3-pane Messages workspace (outside .zuno-stream to avoid nested scrollers) -->
+    <MessagesView
+      v-if="activeView === 'messages' && auth.user.value"
+      :api="api"
+      :current-user="auth.user.value"
+      :get-optional-token="auth.getOptionalAccessToken"
+      :initial-peer-user-id="messagePeerUserId"
+      @open-post-by-id="openPostDetail($event)"
+      @open-profile="openProfile($event)"
+      @error="showError"
+    />
+
     <!-- Main vertical-lr horizontal scrolling reading surface -->
-    <main ref="streamRef" class="mn-surface zuno-stream" data-mn-drag>
+    <main
+      v-else
+      ref="streamRef"
+      class="mn-surface zuno-stream"
+      :class="{ 'has-float-back': showBackButton }"
+      data-mn-drag
+    >
       <div class="mn-surface-inner mn-columns zuno-stream-inner">
         <!-- Explore / Following Feed -->
         <template v-if="activeView === 'explore' || activeView === 'following'">
@@ -1746,17 +1769,6 @@ onBeforeUnmount(() => {
           @open-post-by-id="openPostDetail($event)"
           @open-profile="openProfile($event)"
           @toast="(text, kind) => showToast(text, kind || 'info')"
-        />
-
-        <MessagesView
-          v-else-if="activeView === 'messages' && auth.user.value"
-          :api="api"
-          :current-user="auth.user.value"
-          :get-optional-token="auth.getOptionalAccessToken"
-          :initial-peer-user-id="messagePeerUserId"
-          @open-post-by-id="openPostDetail($event)"
-          @open-profile="openProfile($event)"
-          @error="showError"
         />
       </div>
     </main>

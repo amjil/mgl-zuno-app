@@ -42,7 +42,12 @@ function isMongolian(text: string): boolean {
           >
             {{ u.display_name || u.username }}
           </span>
-          <span class="zuno-post-handle">@{{ u.username }}</span>
+          <span
+            class="zuno-post-handle"
+            :class="{ 'mn-text is-mn-handle': isMongolian(u.username) }"
+          >
+            @{{ u.username }}
+          </span>
 
           <button
             type="button"

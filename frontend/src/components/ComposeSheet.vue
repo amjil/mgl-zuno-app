@@ -4,6 +4,8 @@ import type { ExternalRef, PostItem, PostVisibility } from '../api/zuno';
 import { uploadZunoImage } from '../api/storage';
 import VerticalTextInput from './VerticalTextInput.vue';
 
+type InputHandle = InstanceType<typeof VerticalTextInput> | null;
+
 interface PendingImage {
   id: string;
   file: File;
@@ -46,7 +48,9 @@ const content = ref(props.editPost?.content || props.initialText || '');
 const visibility = ref<PostVisibility>(props.editPost?.visibility || 'public');
 const images = ref<PendingImage[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
-const inputRef = ref<InstanceType<typeof VerticalTextInput> | null>(null);
+const inputRef = ref<InputHandle>(null);
+const nomioTitleRef = ref<InputHandle>(null);
+const nomioExcerptRef = ref<InputHandle>(null);
 const busy = ref(false);
 const error = ref('');
 const showNomioForm = ref(Boolean(props.initialExternalRef));
@@ -113,8 +117,15 @@ function removeImage(id: string): void {
 }
 
 async function handleSubmit(): Promise<void> {
+  if (busy.value) return;
+  await inputRef.value?.commitPending();
+  await nomioTitleRef.value?.commitPending();
+  await nomioExcerptRef.value?.commitPending();
   if (!canSubmit.value) return;
+
   inputRef.value?.hideKeyboard();
+  nomioTitleRef.value?.hideKeyboard();
+  nomioExcerptRef.value?.hideKeyboard();
   busy.value = true;
   error.value = '';
 
@@ -219,8 +230,8 @@ onBeforeUnmount(() => {
         <div v-if="!editPost && !replyTo && !quotePost && showNomioForm" class="zuno-vform-col">
           <span class="zuno-vform-label mn-text">Nomio ᠬᠣᠯᠪᠣᠭ᠎ᠠ</span>
           <VerticalTextInput v-model="nomioUrl" :disabled="busy" :ascii-only="true" placeholder="https://nomio.amjil.net/..." />
-          <VerticalTextInput v-model="nomioTitle" :disabled="busy" placeholder="ᠭᠠᠷᠴᠠᠭ…" />
-          <VerticalTextInput v-model="nomioExcerpt" :disabled="busy" :multiline="true" placeholder="ᠲᠣᠪᠴᠢ…" />
+          <VerticalTextInput ref="nomioTitleRef" v-model="nomioTitle" :disabled="busy" placeholder="ᠭᠠᠷᠴᠠᠭ…" />
+          <VerticalTextInput ref="nomioExcerptRef" v-model="nomioExcerpt" :disabled="busy" :multiline="true" placeholder="ᠲᠣᠪᠴᠢ…" />
         </div>
 
         <p v-if="error" class="zuno-sheet-error" role="alert">{{ error }}</p>
@@ -239,7 +250,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="zuno-sheet-btn primary mn-text"
-          :disabled="!canSubmit"
+          :disabled="busy || charCount > 5000"
+          @mousedown.prevent
           @click="handleSubmit"
         >
           {{ busy ? '…' : editPost ? 'ᠬᠠᠳᠠᠭᠠᠯᠠᠬᠤ' : replyTo ? 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ' : quotePost ? 'ᠡᠰᠢᠯᠡᠵᠦ ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ' : 'ᠨᠡᠢᠲᠡᠯᠡᠬᠦ' }}

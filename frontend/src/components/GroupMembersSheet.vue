@@ -52,6 +52,10 @@ function handleFor(userId: string): string {
   return props.usersById[userId]?.username || '';
 }
 
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
+
 async function runSearch(): Promise<void> {
   const q = searchQuery.value.trim();
   controller?.abort();
@@ -151,7 +155,9 @@ onBeforeUnmount(() => {
               :disabled="busy"
               @click="handleInvite(u)"
             >
-              <span class="mn-text">{{ u.display_name || u.username }}</span>
+              <span :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'">
+                {{ u.display_name || u.username }}
+              </span>
               <span>+</span>
             </button>
           </div>
@@ -161,12 +167,17 @@ onBeforeUnmount(() => {
         <article v-for="m in members" :key="m.user_id" class="zuno-block-card">
           <button
             type="button"
-            class="zuno-post-author mn-text"
+            class="zuno-post-author"
+            :class="isMongolian(displayNameFor(m.user_id)) ? 'mn-text' : 'is-sideways'"
             @click="handleFor(m.user_id) && emit('openProfile', handleFor(m.user_id))"
           >
             {{ displayNameFor(m.user_id) }}
           </button>
-          <span v-if="handleFor(m.user_id)" class="zuno-post-handle">
+          <span
+            v-if="handleFor(m.user_id)"
+            class="zuno-post-handle"
+            :class="{ 'mn-text is-mn-handle': isMongolian(handleFor(m.user_id)) }"
+          >
             @{{ handleFor(m.user_id) }}
           </span>
           <span v-if="m.member_role !== 'member'" class="zuno-ext-badge">

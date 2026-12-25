@@ -29,11 +29,19 @@ const emit = defineEmits<{
 
 const reason = ref<ReportReason>('spam');
 const description = ref('');
+const descInputRef = ref<InstanceType<typeof VerticalTextInput> | null>(null);
 const busy = ref(false);
 const error = ref('');
 
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
+
 async function handleSubmit(): Promise<void> {
   if (busy.value) return;
+  await descInputRef.value?.commitPending();
+  descInputRef.value?.hideKeyboard();
+
   busy.value = true;
   error.value = '';
   try {
@@ -61,7 +69,12 @@ async function handleSubmit(): Promise<void> {
 
       <div class="zuno-sheet-fields" data-mn-scroll-x>
         <div class="zuno-reply-context">
-          <span class="zuno-reply-context__author mn-text">{{ targetLabel }}</span>
+          <span
+            class="zuno-reply-context__author"
+            :class="isMongolian(targetLabel) ? 'mn-text' : 'is-sideways'"
+          >
+            {{ targetLabel }}
+          </span>
         </div>
 
         <div class="zuno-vform-col">
@@ -83,6 +96,7 @@ async function handleSubmit(): Promise<void> {
         <div class="zuno-vform-col">
           <label class="zuno-vform-label mn-text">ᠲᠠᠢᠯᠪᠤᠷᠢ</label>
           <VerticalTextInput
+            ref="descInputRef"
             v-model="description"
             :disabled="busy"
             :multiline="true"
@@ -98,6 +112,7 @@ async function handleSubmit(): Promise<void> {
           type="button"
           class="zuno-sheet-btn danger-solid mn-text"
           :disabled="busy"
+          @mousedown.prevent
           @click="handleSubmit"
         >
           {{ busy ? '…' : 'ᠢᠯᠡᠭᠡᠬᠦ' }}

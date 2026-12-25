@@ -114,7 +114,12 @@ function openImage(index: number): void {
         {{ authorName }}
       </button>
 
-      <span class="zuno-post-handle">@{{ post.author.username }}</span>
+      <span
+        class="zuno-post-handle"
+        :class="{ 'mn-text is-mn-handle': isMongolian(post.author.username) }"
+      >
+        @{{ post.author.username }}
+      </span>
       <time class="zuno-post-time" :datetime="post.created_at">{{ timeLabel }}</time>
 
       <span v-if="post.visibility === 'followers'" class="zuno-vis-badge" title="Followers only">
@@ -194,7 +199,12 @@ function openImage(index: number): void {
           >
             {{ post.quote_post.author.display_name || post.quote_post.author.username }}
           </span>
-          <span class="zuno-post-handle">@{{ post.quote_post.author.username }}</span>
+          <span
+            class="zuno-post-handle"
+            :class="{ 'mn-text is-mn-handle': isMongolian(post.quote_post.author.username) }"
+          >
+            @{{ post.quote_post.author.username }}
+          </span>
           <time class="zuno-post-time">{{ formatRelativeTime(post.quote_post.created_at) }}</time>
         </div>
 

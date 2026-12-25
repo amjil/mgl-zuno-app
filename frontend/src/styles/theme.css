@@ -3585,3 +3585,25 @@ a:focus-visible {
   align-items: center;
   justify-content: center;
 }
+
+/* ==========================================================================
+   Messages Standalone 3-Pane Alignment, Back Button Offset & Mongolian Handle
+   ========================================================================== */
+
+.zuno-dm-shell,
+.zuno-dm-sidebar,
+.zuno-dm-main {
+  writing-mode: horizontal-tb;
+  -webkit-writing-mode: horizontal-tb;
+  flex-direction: row;
+}
+
+.zuno-stream.has-float-back .zuno-stream-inner {
+  padding-block-start: 3.6rem;
+}
+
+.zuno-pref-code.is-mn-handle {
+  text-orientation: mixed;
+  font-family: var(--mn-font-script);
+  font-size: 13px;
+}
