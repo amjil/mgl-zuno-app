@@ -20,7 +20,7 @@ import {
   type UserProfile,
   type UserSearchCard,
 } from './api/zuno';
-import NavRail, { type NavTab } from './components/NavRail.vue';
+import NavRail, { type ConnectionStatus, type NavTab } from './components/NavRail.vue';
 import PostCard from './components/PostCard.vue';
 import ProfileView, { type ProfileTab } from './components/ProfileView.vue';
 import ComposeSheet from './components/ComposeSheet.vue';
@@ -164,6 +164,15 @@ const chat = useZunoChat({
   },
 });
 
+const connectionState = computed<ConnectionStatus>(() => {
+  if (!pwa.isOnline.value) return 'disconnected';
+  const raw = chat.messaging.value?.connectionState.value;
+  if (raw === 'connected' || raw === 'connecting' || raw === 'reconnecting') {
+    return raw;
+  }
+  return 'disconnected';
+});
+
 const messagePeerUserId = ref('');
 let viewSeq = 0;
 
@@ -193,6 +202,81 @@ function handleBack(): void {
 }
 
 const streamRef = ref<HTMLElement | null>(null);
+
+const mobileNavOpen = ref(false);
+const totalRailUnread = computed(() => notif.totalUnread.value + chat.totalUnread.value);
+
+let edgeSwipeTracking = false;
+let edgeSwipeMode: 'none' | 'open' | 'close' = 'none';
+let edgeStartX = 0;
+let edgeStartY = 0;
+
+function hasOpenOverlay(): boolean {
+  return Boolean(
+    composeOpen.value ||
+      editProfileOpen.value ||
+      notif.drawerOpen.value ||
+      blocksOpen.value ||
+      mutesOpen.value ||
+      reportTarget.value ||
+      shareDmPost.value ||
+      deleteCandidate.value ||
+      lightbox.value,
+  );
+}
+
+function onEdgeTouchStart(e: TouchEvent): void {
+  if (window.innerWidth > 768 || e.touches.length !== 1) return;
+  const root = document.documentElement;
+  if (root.classList.contains('zuno-dm-chat-open') || root.classList.contains('zuno-kb-open')) {
+    return;
+  }
+  const target = e.target instanceof HTMLElement ? e.target : null;
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+
+  const t = e.touches[0];
+  if (mobileNavOpen.value) {
+    edgeSwipeMode = 'close';
+    edgeStartX = t.clientX;
+    edgeStartY = t.clientY;
+    return;
+  }
+
+  if (hasOpenOverlay()) return;
+  if (t.clientX <= 32) {
+    edgeSwipeTracking = true;
+    edgeSwipeMode = 'open';
+    edgeStartX = t.clientX;
+    edgeStartY = t.clientY;
+  }
+}
+
+function onEdgeTouchMove(e: TouchEvent): void {
+  if (edgeSwipeMode === 'none' || e.touches.length !== 1) return;
+  const dx = e.touches[0].clientX - edgeStartX;
+  const dy = e.touches[0].clientY - edgeStartY;
+
+  if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 12) {
+    edgeSwipeMode = 'none';
+    edgeSwipeTracking = false;
+    return;
+  }
+
+  if (edgeSwipeMode === 'open' && dx >= 36 && dx > Math.abs(dy) * 1.35) {
+    mobileNavOpen.value = true;
+    edgeSwipeMode = 'none';
+    edgeSwipeTracking = false;
+  } else if (edgeSwipeMode === 'close' && dx <= -32 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+    mobileNavOpen.value = false;
+    edgeSwipeMode = 'none';
+    edgeSwipeTracking = false;
+  }
+}
+
+function onEdgeTouchEnd(): void {
+  edgeSwipeMode = 'none';
+  edgeSwipeTracking = false;
+}
 
 const canPullRefresh = computed(
   () =>
@@ -226,7 +310,7 @@ watch(
   (el, _prev, onCleanup) => {
     if (!el) return;
     const ptr = attachPullRightRefresh(el, {
-      enabled: () => canPullRefresh.value,
+      enabled: () => canPullRefresh.value && !mobileNavOpen.value && !edgeSwipeTracking,
       onRefresh: refreshCurrentView,
     });
     onCleanup(() => ptr.destroy());
@@ -583,6 +667,7 @@ async function loadBookmarks(reset = true): Promise<void> {
 function handleNavigate(
   tab: 'feed' | 'search' | 'bookmarks' | 'settings' | 'admin' | 'profile' | 'messages',
 ): void {
+  mobileNavOpen.value = false;
   if (tab === 'feed') {
     const targetTab: FeedTab =
       feedTab.value === 'following' && !auth.user.value ? 'latest' : feedTab.value;
@@ -655,6 +740,7 @@ async function handleSharePost(post: PostItem): Promise<void> {
 }
 
 function openNotifications(): void {
+  mobileNavOpen.value = false;
   if (!auth.user.value) {
     auth.login();
     return;
@@ -691,6 +777,7 @@ function openCompose(opts?: {
   externalRef?: ExternalRef | null;
   initialText?: string;
 }): void {
+  mobileNavOpen.value = false;
   if (!auth.user.value) {
     auth.login();
     return;
@@ -969,6 +1056,7 @@ async function handleToggleBlock(): Promise<void> {
 }
 
 async function openBlocksSheet(): Promise<void> {
+  mobileNavOpen.value = false;
   if (!auth.user.value) {
     auth.login();
     return;
@@ -1188,6 +1276,7 @@ watch(
 );
 
 async function handleLogout(): Promise<void> {
+  mobileNavOpen.value = false;
   notif.drawerOpen.value = false;
   closeCompose();
   editProfileOpen.value = false;
@@ -1292,11 +1381,16 @@ function onGlobalKeydown(e: KeyboardEvent): void {
   else if (blocksOpen.value) blocksOpen.value = false;
   else if (mutesOpen.value) mutesOpen.value = false;
   else if (shareDmPost.value) shareDmPost.value = null;
+  else if (mobileNavOpen.value) mobileNavOpen.value = false;
 }
 
 onMounted(async () => {
   window.addEventListener('popstate', routeFromLocation);
   window.addEventListener('keydown', onGlobalKeydown);
+  window.addEventListener('touchstart', onEdgeTouchStart, { capture: true, passive: true });
+  window.addEventListener('touchmove', onEdgeTouchMove, { passive: true });
+  window.addEventListener('touchend', onEdgeTouchEnd, { passive: true });
+  window.addEventListener('touchcancel', onEdgeTouchEnd, { passive: true });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', onServiceWorkerMessage);
   }
@@ -1358,6 +1452,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('popstate', routeFromLocation);
   window.removeEventListener('keydown', onGlobalKeydown);
+  window.removeEventListener('touchstart', onEdgeTouchStart, true);
+  window.removeEventListener('touchmove', onEdgeTouchMove);
+  window.removeEventListener('touchend', onEdgeTouchEnd);
+  window.removeEventListener('touchcancel', onEdgeTouchEnd);
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.removeEventListener('message', onServiceWorkerMessage);
   }
@@ -1374,18 +1472,44 @@ onBeforeUnmount(() => {
   </div>
 
   <div v-else class="mn-shell zuno-shell">
+    <div
+      v-if="mobileNavOpen"
+      class="zuno-nav-backdrop"
+      @click="mobileNavOpen = false"
+    />
+
     <NavRail
+      :class="{ 'is-mobile-open': mobileNavOpen }"
       :active-tab="activeView"
       :user="auth.user.value"
       :unread-count="notif.totalUnread.value"
       :unread-messages="chat.totalUnread.value"
+      :connection-state="connectionState"
       @navigate="handleNavigate"
       @compose="openCompose()"
       @open-notifications="openNotifications"
       @open-blocks="openBlocksSheet"
-      @login="auth.login"
+      @login="mobileNavOpen = false; auth.login()"
       @logout="handleLogout"
     />
+
+    <button
+      v-if="!mobileNavOpen"
+      type="button"
+      class="zuno-nav-fab"
+      aria-label="Open navigation"
+      title="ᠴᠡᠰ (Menu)"
+      @click="mobileNavOpen = true"
+    >
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <line x1="4" y1="7" x2="20" y2="7" />
+        <line x1="4" y1="12" x2="20" y2="12" />
+        <line x1="4" y1="17" x2="20" y2="17" />
+      </svg>
+      <span v-if="totalRailUnread > 0" class="zuno-rail-badge">
+        {{ totalRailUnread > 99 ? '99+' : totalRailUnread }}
+      </span>
+    </button>
 
     <button
       v-if="showBackButton"

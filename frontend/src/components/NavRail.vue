@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { UserProfile } from '../api/zuno';
 import AvatarInitial from './AvatarInitial.vue';
+
+defineOptions({ inheritAttrs: false });
 
 export type NavTab =
   | 'feed'
@@ -14,11 +16,14 @@ export type NavTab =
   | 'post'
   | 'messages';
 
+export type ConnectionStatus = 'connected' | 'connecting' | 'reconnecting' | 'disconnected';
+
 const props = defineProps<{
   activeTab: NavTab;
   user: UserProfile | null;
   unreadCount?: number;
   unreadMessages?: number;
+  connectionState?: ConnectionStatus;
 }>();
 
 const emit = defineEmits<{
@@ -29,6 +34,11 @@ const emit = defineEmits<{
   login: [];
   logout: [];
 }>();
+
+const menuOpen = ref(false);
+const avatarWrapRef = ref<HTMLElement | null>(null);
+const menuRef = ref<HTMLElement | null>(null);
+const menuStyle = ref<Record<string, string>>({});
 
 const unreadLabel = computed(() => {
   const n = props.unreadCount ?? 0;
@@ -41,10 +51,96 @@ const unreadMessagesLabel = computed(() => {
   if (n <= 0) return '';
   return n > 99 ? '99+' : String(n);
 });
+
+const connStatus = computed<ConnectionStatus>(() => props.connectionState ?? 'disconnected');
+
+const connLabel = computed(() => {
+  if (connStatus.value === 'connected') return 'ᠬᠣᠯᠪᠣᠭᠳᠠᠭᠰᠠᠨ';
+  if (connStatus.value === 'connecting' || connStatus.value === 'reconnecting') {
+    return 'ᠬᠣᠯᠪᠣᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…';
+  }
+  return 'ᠲᠠᠰᠤᠷᠠᠭᠰᠠᠨ';
+});
+
+function isMongolian(text: string): boolean {
+  return /[\u1800-\u18AF]/.test(text);
+}
+
+function positionMenu(): void {
+  const anchor = avatarWrapRef.value;
+  if (!anchor) return;
+  const rect = anchor.getBoundingClientRect();
+  const vh = window.visualViewport?.height ?? window.innerHeight;
+  const left = Math.max(8, Math.round(rect.right + 10));
+  const bottom = Math.max(10, Math.round(vh - rect.bottom));
+  menuStyle.value = {
+    left: `${left}px`,
+    bottom: `${bottom}px`,
+  };
+}
+
+function closeMenu(): void {
+  menuOpen.value = false;
+}
+
+async function toggleMenu(): Promise<void> {
+  if (!props.user) {
+    emit('login');
+    return;
+  }
+  menuOpen.value = !menuOpen.value;
+  if (menuOpen.value) {
+    await nextTick();
+    positionMenu();
+  }
+}
+
+function handleMenuAction(action: 'profile' | 'blocks' | 'logout'): void {
+  closeMenu();
+  if (action === 'profile') emit('navigate', 'profile');
+  else if (action === 'blocks') emit('openBlocks');
+  else emit('logout');
+}
+
+function onDocumentPointerDown(e: PointerEvent): void {
+  if (!menuOpen.value) return;
+  const target = e.target as Node | null;
+  if (avatarWrapRef.value?.contains(target) || menuRef.value?.contains(target)) return;
+  closeMenu();
+}
+
+function onDocumentKeydown(e: KeyboardEvent): void {
+  if (menuOpen.value && e.key === 'Escape') {
+    closeMenu();
+  }
+}
+
+function onViewportResize(): void {
+  if (menuOpen.value) positionMenu();
+}
+
+watch(
+  () => props.user?.user_id ?? '',
+  (uid) => {
+    if (!uid) closeMenu();
+  },
+);
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointerDown, true);
+  window.addEventListener('keydown', onDocumentKeydown);
+  window.addEventListener('resize', onViewportResize);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+  window.removeEventListener('keydown', onDocumentKeydown);
+  window.removeEventListener('resize', onViewportResize);
+});
 </script>
 
 <template>
-  <aside class="zuno-nav-rail" aria-label="Primary navigation">
+  <aside class="zuno-nav-rail" v-bind="$attrs" aria-label="Primary navigation">
     <button
       type="button"
       class="zuno-brand-btn"
@@ -162,43 +258,27 @@ const unreadMessagesLabel = computed(() => {
     </nav>
 
     <div class="zuno-rail-footer">
-      <template v-if="user">
+      <div v-if="user" ref="avatarWrapRef" class="zuno-avatar-wrap">
         <button
           type="button"
           class="zuno-avatar-btn"
-          :class="{ active: activeTab === 'profile' }"
-          :title="`${user.display_name} (@${user.username})`"
-          @click="emit('navigate', 'profile')"
+          :class="{ active: activeTab === 'profile' || menuOpen }"
+          :title="`${user.display_name} (@${user.username}) · ${connStatus}`"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          @click="toggleMenu"
         >
           <img v-if="user.avatar_url" :src="user.avatar_url" alt="" />
           <AvatarInitial v-else :name="user.display_name || user.username" />
         </button>
 
-        <button
-          type="button"
-          class="zuno-rail-btn is-subtle"
-          title="ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ (Blocked Users)"
-          @click="emit('openBlocks')"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-          </svg>
-        </button>
-
-        <button
-          type="button"
-          class="zuno-rail-btn is-subtle danger"
-          title="ᠭᠠᠷᠬᠤ (Logout)"
-          @click="emit('logout')"
-        >
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" y1="12" x2="9" y2="12" />
-          </svg>
-        </button>
-      </template>
+        <span
+          class="zuno-avatar-status"
+          :class="`is-${connStatus}`"
+          :title="connStatus"
+          aria-hidden="true"
+        />
+      </div>
 
       <button
         v-else
@@ -215,4 +295,77 @@ const unreadMessagesLabel = computed(() => {
       </button>
     </div>
   </aside>
+
+  <!-- Account popover menu (Xamt-style vertical-lr menu portaled to body) -->
+  <Teleport to="body">
+    <div
+      v-if="menuOpen && user"
+      ref="menuRef"
+      class="zuno-profile-menu"
+      :style="menuStyle"
+      role="menu"
+      aria-label="Account menu"
+    >
+      <div class="zuno-profile-menu__head">
+        <span
+          class="zuno-profile-menu__name"
+          :class="isMongolian(user.display_name || user.username) ? 'mn-text' : 'is-sideways'"
+        >
+          {{ user.display_name || user.username }}
+        </span>
+        <span
+          class="zuno-post-handle"
+          :class="{ 'mn-text is-mn-handle': isMongolian(user.username) }"
+        >
+          @{{ user.username }}
+        </span>
+        <span class="zuno-profile-menu__conn">
+          <span class="zuno-profile-menu__conn-dot" :class="`is-${connStatus}`" />
+          <span class="mn-text">{{ connLabel }}</span>
+        </span>
+      </div>
+
+      <div class="zuno-profile-menu__items">
+        <button
+          type="button"
+          role="menuitem"
+          class="zuno-profile-menu__item"
+          @click="handleMenuAction('profile')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+          <span class="mn-text">ᠮᠢᠨᠦ ᠨᠢᠭᠤᠷ</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          class="zuno-profile-menu__item"
+          @click="handleMenuAction('blocks')"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+          </svg>
+          <span class="mn-text">ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          class="zuno-profile-menu__item is-danger"
+          @click="handleMenuAction('logout')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span class="mn-text">ᠭᠠᠷᠬᠤ</span>
+        </button>
+      </div>
+    </div>
+  </Teleport>
 </template>
