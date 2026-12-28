@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import type { Conversation, MemberRole, UIMessage } from '@mgl-messaging';
+import {
+  extractVoiceMeta,
+  isVoiceAttachment,
+  MAX_VOICE_DURATION_MS,
+  useVoiceHoldGesture,
+  type Attachment,
+  type Conversation,
+  type MemberRole,
+  type UIMessage,
+} from '@mgl-messaging';
 import type { GroupInfo, GroupQuota, UserProfile, ZunoApiClient } from '../api/zuno';
 import type { ZunoChatController } from '../composables/useZunoChat';
 import VerticalTextInput from './VerticalTextInput.vue';
 import CreateGroupSheet from './CreateGroupSheet.vue';
 import GroupMembersSheet from './GroupMembersSheet.vue';
 import AvatarInitial from './AvatarInitial.vue';
+import VoiceMessageBubble from './VoiceMessageBubble.vue';
+import VoiceRecordHud from './VoiceRecordHud.vue';
 
 const AVATAR_PALETTE = ['#2563eb', '#4f46e5', '#0284c7', '#7c3aed', '#0d9488'];
 
@@ -50,7 +61,49 @@ const hasDraft = computed(() => draft.value.trim().length > 0);
 const msgApi = computed(() => props.chat.messaging.value);
 const unreadByConv = computed(() => props.chat.unreadByConv.value);
 
+const voice = useVoiceHoldGesture({
+  maxDurationMs: MAX_VOICE_DURATION_MS,
+  disabled: () => !activeConvId.value || sending.value,
+  onBeforeStart: () => {
+    composerInputRef.value?.hideKeyboard();
+  },
+  onSend: async (clip) => {
+    const convId = activeConvId.value;
+    if (!convId) return false;
+    sending.value = true;
+    try {
+      await props.chat.sendVoiceMessage(convId, {
+        file: clip.file,
+        durationMs: clip.durationMs,
+        mimeType: clip.mimeType,
+        waveform: clip.waveform,
+      });
+      await nextTick();
+      scrollToLatest(true);
+      return true;
+    } catch (err) {
+      emit('error', err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      sending.value = false;
+    }
+  },
+});
+
+const isVoiceHolding = computed(
+  () => voice.gestureMode.value === 'holding' || voice.gestureMode.value === 'cancelling',
+);
+
+function voiceAttachmentsOf(msg: UIMessage): Attachment[] {
+  return (msg.attachments ?? []).filter((att) => isVoiceAttachment(att));
+}
+
+function voiceMetaOf(msg: UIMessage, att: Attachment) {
+  return extractVoiceMeta(att, msg.content as Record<string, unknown> | undefined);
+}
+
 function collapseComposer(): void {
+  voice.cancel();
   composerInputRef.value?.hideKeyboard();
   composerCollapsed.value = true;
 }
@@ -64,6 +117,7 @@ async function expandComposer(shouldFocus = true): Promise<void> {
 }
 
 function handleMobileBack(): void {
+  voice.cancel();
   composerInputRef.value?.hideKeyboard();
   composerCollapsed.value = true;
   mobileShowChat.value = false;
@@ -293,6 +347,7 @@ async function selectConversation(convId: string, openOnMobile = true): Promise<
   const m = msgApi.value;
   if (!m) return;
   if (convId !== activeConvId.value) {
+    voice.cancel();
     composerInputRef.value?.hideKeyboard();
     composerCollapsed.value = true;
   }
@@ -389,7 +444,15 @@ async function handleDissolveGroup(): Promise<void> {
   }
 }
 
+watch(activeConv, (conv) => {
+  if (!conv) voice.cancel();
+});
+
 async function handleSend(): Promise<void> {
+  if (voice.isActive.value) {
+    await voice.sendLockedOrPreview();
+    return;
+  }
   const m = msgApi.value;
   await composerInputRef.value?.commitPending();
   const text = draft.value.trim();
@@ -775,6 +838,19 @@ onMounted(async () => {
                     <span class="zuno-quote-author mn-text">↗ {{ parseSharedPost(msg)!.author }}</span>
                     <p class="zuno-quote-text mn-text">{{ parseSharedPost(msg)!.excerpt }}</p>
                   </div>
+                  <template v-else-if="voiceAttachmentsOf(msg).length > 0">
+                    <VoiceMessageBubble
+                      v-for="att in voiceAttachmentsOf(msg)"
+                      :key="att.attachment_id || att.storage_file_id"
+                      :message-id="msg.message_id"
+                      :attachment-id="att.attachment_id"
+                      :duration-ms="voiceMetaOf(msg, att).durationMs"
+                      :waveform="voiceMetaOf(msg, att).waveform"
+                      :is-mine="msg.sender_id === currentUser.user_id"
+                      :sending="msg.delivery_status !== 'sent' || !att.attachment_id"
+                      :resolve-url="chat.resolveAttachmentUrl"
+                    />
+                  </template>
                   <p
                     v-else
                     class="zuno-post-content"
@@ -813,6 +889,7 @@ onMounted(async () => {
             :placeholder="isActiveGroup ? 'ᠪᠦᠯᠦᠭ ᠲᠦ ᠪᠢᠴᠢᠬᠦ…' : 'ᠵᠤᠷᠪᠤᠰ ᠪᠢᠴᠢᠬᠦ…'"
             @submit="handleSend"
           />
+
           <div class="zuno-dm-composer-actions">
             <button
               type="button"
@@ -830,6 +907,30 @@ onMounted(async () => {
 
             <button
               type="button"
+              class="zuno-icon-btn bordered zuno-dm-voice-btn mgl-voice-hold-btn"
+              :class="{ 'is-holding': isVoiceHolding }"
+              :disabled="sending"
+              :title="voice.recorder.supported.value ? 'Hold to talk (max 60s)' : 'Voice recording unavailable'"
+              @mousedown.prevent
+              @contextmenu.prevent
+              @touchstart.stop
+              @pointerdown="voice.onTriggerPointerDown"
+              @pointermove="voice.onTriggerPointerMove"
+              @pointerup="voice.onTriggerPointerUp"
+              @pointercancel="voice.onTriggerPointerCancel"
+              @lostpointercapture="voice.onTriggerPointerCancel"
+              @click="voice.onTriggerClick"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+                <line x1="8" y1="23" x2="16" y2="23" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
               class="zuno-vbtn primary mn-text"
               :disabled="sending || !draft.trim()"
               @mousedown.prevent
@@ -839,6 +940,31 @@ onMounted(async () => {
             </button>
           </div>
         </section>
+
+        <!-- Quick hold-to-talk button stacked above the mobile expand button -->
+        <button
+          v-if="composerCollapsed && voice.recorder.supported.value"
+          type="button"
+          class="mgl-voice-quick-fab mgl-voice-hold-btn"
+          :class="{ 'is-holding': isVoiceHolding }"
+          aria-label="Hold to record voice message"
+          title="按住说话 (最长60秒)"
+          @contextmenu.prevent
+          @touchstart.stop
+          @pointerdown="voice.onTriggerPointerDown"
+          @pointermove="voice.onTriggerPointerMove"
+          @pointerup="voice.onTriggerPointerUp"
+          @pointercancel="voice.onTriggerPointerCancel"
+          @lostpointercapture="voice.onTriggerPointerCancel"
+          @click="voice.onTriggerClick"
+        >
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="23" />
+            <line x1="8" y1="23" x2="16" y2="23" />
+          </svg>
+        </button>
 
         <!-- Floating expand button at the bottom-right when the mobile composer is collapsed -->
         <button
@@ -864,6 +990,24 @@ onMounted(async () => {
       </div>
     </section>
   </div>
+
+  <VoiceRecordHud
+    :mode="voice.gestureMode.value"
+    :elapsed-ms="voice.recorder.elapsedMs.value"
+    :max-duration-ms="voice.recorder.maxDurationMs"
+    :remaining-sec="voice.recorder.remainingSec.value"
+    :is-near-limit="voice.isNearLimit.value"
+    :bars="voice.gestureMode.value === 'preview' ? (voice.recorder.recording.value?.waveform ?? []) : voice.recorder.liveBars.value"
+    :preview-playing="voice.recorder.previewPlaying.value"
+    :cancel-progress="voice.cancelProgress.value"
+    :lock-progress="voice.lockProgress.value"
+    :sending="voice.sending.value"
+    :hint="voice.hint.value"
+    @cancel="voice.cancel"
+    @stop-to-preview="voice.stopToPreview"
+    @toggle-preview="voice.recorder.togglePreview"
+    @send="voice.sendLockedOrPreview"
+  />
 
   <Teleport to="body">
     <CreateGroupSheet

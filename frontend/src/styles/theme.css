@@ -3494,3 +3494,23 @@ mgl-candidates[variant="bar"] {
   background: rgba(248, 113, 113, 0.18);
   color: var(--mn-danger);
 }
+
+/* Voice panel inside Zuno right-docked DM composer */
+.zuno-dm-voice-panel {
+  width: 5.2rem;
+  min-width: 4.5rem;
+  height: 100%;
+}
+
+.zuno-dm-voice-btn {
+  writing-mode: horizontal-tb;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border-radius: 0.65rem;
+  flex: 0 0 auto;
+}
+
+.zuno-dm-voice-btn.is-danger {
+  color: var(--mn-danger);
+}

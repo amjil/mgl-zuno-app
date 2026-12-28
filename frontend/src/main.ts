@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import 'mgl-common-ui/mgl-common-ui.css';
 import 'mgl-web-ime/mgl-web-ime.css';
+import '@mgl-messaging/voice/voice.css';
 import './styles/theme.css';
 
 import { initVisualViewport, install as installMongolianUI } from 'mgl-common-ui';

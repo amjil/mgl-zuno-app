@@ -10,12 +10,15 @@ import {
   type Ref,
 } from 'vue';
 import {
+  MAX_VOICE_DURATION_MS,
+  uploadVoiceAttachment,
   useMessaging,
+  type Attachment,
   type Conversation,
   type UIMessage,
 } from '@mgl-messaging';
 import type { UserProfile, ZunoApiClient } from '../api/zuno';
-import { MESSAGING_BASE } from '../config/endpoints';
+import { MESSAGING_BASE, STORAGE_BASE } from '../config/endpoints';
 
 export type MessagingInstance = ReturnType<typeof useMessaging>;
 
@@ -199,7 +202,67 @@ export function useZunoChat(options: {
     }
   }
 
+  const grantCache = new Map<string, { url: string; expiresAtMs: number }>();
+
+  async function resolveAttachmentUrl(
+    messageId: string,
+    attachmentId: string,
+    forceRefresh = false,
+  ): Promise<string> {
+    const inst = messaging.value;
+    if (!inst) throw new Error('Messaging not ready');
+    const key = `${messageId}:${attachmentId}`;
+    const cached = grantCache.get(key);
+    if (!forceRefresh && cached && Date.now() < cached.expiresAtMs - 15_000) {
+      return cached.url;
+    }
+    const grant = await inst.client.getAttachmentGrant(messageId, attachmentId);
+    if (messaging.value === inst) {
+      grantCache.set(key, {
+        url: grant.url,
+        expiresAtMs: Date.parse(grant.expires_at),
+      });
+    }
+    return grant.url;
+  }
+
+  async function sendVoiceMessage(
+    convId: string,
+    voice: { file: File; durationMs: number; mimeType: string; waveform: number[] },
+  ): Promise<void> {
+    const inst = messaging.value;
+    if (!inst || !convId) return;
+    const safeDuration = Math.min(MAX_VOICE_DURATION_MS, Math.max(0, Math.round(voice.durationMs)));
+    const attachment = (await uploadVoiceAttachment(
+      voice.file,
+      {
+        durationMs: safeDuration,
+        mimeType: voice.mimeType,
+        waveform: voice.waveform,
+      },
+      {
+        storageBase: import.meta.env.DEV ? '/storage' : STORAGE_BASE,
+        appName: 'zuno',
+        getToken: async () => (await options.getOptionalToken()) ?? '',
+      },
+    )) as Attachment;
+
+    await inst.sendOptimistic(
+      convId,
+      'file',
+      {
+        voice: {
+          duration_ms: safeDuration,
+          mime_type: voice.mimeType,
+          waveform: voice.waveform,
+        },
+      },
+      { attachments: [attachment] },
+    );
+  }
+
   function teardown(): void {
+    grantCache.clear();
     offMessageNew?.();
     offMessageNew = null;
     messaging.value?.destroy();
@@ -409,6 +472,8 @@ export function useZunoChat(options: {
     ensureStarted,
     setViewingConversation,
     markConversationRead,
+    resolveAttachmentUrl,
+    sendVoiceMessage,
   };
 }
 
