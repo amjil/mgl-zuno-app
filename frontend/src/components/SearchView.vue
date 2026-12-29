@@ -17,6 +17,7 @@ type InputHandle = InstanceType<typeof VerticalTextInput> | null;
 const props = defineProps<{
   currentUserId?: string;
   trending: HashtagItem[];
+  suggested: UserSearchCard[];
   searchPosts: (
     q: string,
     cursor: string,
@@ -326,7 +327,7 @@ onBeforeUnmount(cancelPending);
 
   <div v-else-if="loading" class="zuno-empty-card mn-text">ᠬᠠᠢᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
 
-  <!-- Default discovery state before typing: Trending Hashtags -->
+  <!-- Default discovery state before typing: Trending Hashtags & Suggested Users -->
   <template v-else-if="!hasSearched">
     <section v-if="trending.length > 0" class="zuno-trending-card">
       <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
@@ -343,7 +344,44 @@ onBeforeUnmount(cancelPending);
         </button>
       </div>
     </section>
-    <div v-else class="zuno-empty-card mn-text">ᠦᠭᠡ ᠪᠢᠴᠢᠵᠦ ᠬᠠᠢᠬᠤ</div>
+
+    <section v-if="suggested.length > 0" class="zuno-trending-card">
+      <h3 class="zuno-trending-title mn-text">ᠰᠠᠨᠠᠯ ᠪᠣᠯᠭᠠᠬᠤ</h3>
+      <div class="zuno-trending-list" data-mn-scroll-x>
+        <button
+          v-for="u in suggested"
+          :key="u.user_id"
+          type="button"
+          class="zuno-tag-chip is-user"
+          @click="emit('openProfile', u.username)"
+        >
+          <span class="zuno-suggest-avatar">
+            <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
+            <AvatarInitial v-else :name="u.display_name || u.username" />
+          </span>
+          <span
+            class="zuno-suggest-name"
+            :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'"
+          >
+            {{ u.display_name || u.username }}
+          </span>
+          <span
+            class="zuno-post-handle"
+            :class="{ 'mn-text is-mn-handle': isMongolian(u.username) }"
+          >
+            @{{ u.username }}
+          </span>
+          <span class="zuno-tag-count">{{ u.follower_count }}</span>
+        </button>
+      </div>
+    </section>
+
+    <div
+      v-if="trending.length === 0 && suggested.length === 0"
+      class="zuno-empty-card mn-text"
+    >
+      ᠦᠭᠡ ᠪᠢᠴᠢᠵᠦ ᠬᠠᠢᠬᠤ
+    </div>
   </template>
 
   <!-- Post search hits -->

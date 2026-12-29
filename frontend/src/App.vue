@@ -433,11 +433,7 @@ async function openFeedTab(tab: FeedTab, pushUrl = true): Promise<void> {
   if (pushUrl) {
     pushPath(tab === 'following' ? '/home' : '/explore');
   }
-  if (tab === 'following') {
-    await loadFeed('following', true);
-    return;
-  }
-  await Promise.all([loadFeed(tab, true), refreshTrending(), refreshSuggested()]);
+  await loadFeed(tab, true);
 }
 
 function selectFeedTab(tab: FeedTab): void {
@@ -675,7 +671,7 @@ function handleNavigate(
   } else if (tab === 'search') {
     activeView.value = 'search';
     pushPath('/search');
-    void refreshTrending();
+    void Promise.all([refreshTrending(), refreshSuggested()]);
   } else if (tab === 'profile') {
     if (!auth.user.value) {
       auth.login();
@@ -1011,6 +1007,7 @@ async function handleToggleFollow(): Promise<void> {
   try {
     if (next) await api.followUser(prof.user_id);
     else await api.unfollowUser(prof.user_id);
+    if (next) suggestedUsers.value = suggestedUsers.value.filter((u) => u.user_id !== prof.user_id);
   } catch (err) {
     profileData.value = prof;
     showError(err);
@@ -1041,6 +1038,7 @@ async function handleToggleBlock(): Promise<void> {
       feedItems.value = feedItems.value.filter((p) => p.author_id !== prof.user_id);
       hashtagPosts.value = hashtagPosts.value.filter((p) => p.author_id !== prof.user_id);
       profilePosts.value = [];
+      suggestedUsers.value = suggestedUsers.value.filter((u) => u.user_id !== prof.user_id);
       searchViewRef.value?.removeAuthorPosts(prof.user_id);
       showToast(`Blocked @${prof.username}`);
     } else {
@@ -1143,6 +1141,7 @@ async function handleToggleMute(): Promise<void> {
       feedItems.value = feedItems.value.filter((p) => p.author_id !== prof.user_id);
       hashtagPosts.value = hashtagPosts.value.filter((p) => p.author_id !== prof.user_id);
       bookmarksItems.value = bookmarksItems.value.filter((p) => p.author_id !== prof.user_id);
+      suggestedUsers.value = suggestedUsers.value.filter((u) => u.user_id !== prof.user_id);
       searchViewRef.value?.removeAuthorPosts(prof.user_id);
       showToast(`Muted @${prof.username}`);
     } else {
@@ -1291,6 +1290,7 @@ async function handleLogout(): Promise<void> {
   postToServiceWorker({ type: 'CLEAR_BADGE' });
   clearAuthenticatedFeedCaches();
   await auth.logout();
+  suggestedUsers.value = [];
   try {
     localStorage.removeItem(LAST_PATH_KEY);
   } catch {}
@@ -1316,7 +1316,7 @@ async function routeFromLocation(): Promise<void> {
   }
   if (path === '/search') {
     activeView.value = 'search';
-    await refreshTrending();
+    await Promise.all([refreshTrending(), refreshSuggested()]);
     return;
   }
   if (path === '/bookmarks') {
@@ -1582,48 +1582,8 @@ onBeforeUnmount(() => {
               :class="{ active: feedTab === 'popular' }"
               @click="selectFeedTab('popular')"
             >
-              ᠬᠠᠯᠠᠭᠤᠨ
+              ᠬᠠᠯᠠᠮᠰᠢᠯ
             </button>
-          </section>
-
-          <section
-            v-if="feedTab !== 'following' && trendingTags.length > 0"
-            class="zuno-trending-card"
-          >
-            <h3 class="zuno-trending-title mn-text">ᠣᠨᠴᠠᠯᠠᠬᠤ ᠰᠡᠳᠦᠪ</h3>
-            <div class="zuno-trending-list" data-mn-scroll-x>
-              <button
-                v-for="tag in trendingTags"
-                :key="tag.hashtag_id"
-                type="button"
-                class="zuno-tag-chip"
-                @click="openHashtag(tag.name)"
-              >
-                <span :class="/[\u1800-\u18AF]/.test(tag.name) ? 'mn-text' : 'is-sideways'">#{{ tag.name }}</span>
-                <span class="zuno-tag-count">{{ tag.post_count }}</span>
-              </button>
-            </div>
-          </section>
-
-          <section
-            v-if="feedTab !== 'following' && suggestedUsers.length > 0"
-            class="zuno-trending-card"
-          >
-            <h3 class="zuno-trending-title mn-text">ᠰᠠᠨᠠᠭᠳᠠᠬᠤ</h3>
-            <div class="zuno-trending-list" data-mn-scroll-x>
-              <button
-                v-for="u in suggestedUsers"
-                :key="u.user_id"
-                type="button"
-                class="zuno-tag-chip"
-                @click="openProfile(u.username)"
-              >
-                <span :class="/[\u1800-\u18AF]/.test(u.display_name || u.username) ? 'mn-text' : 'is-sideways'">
-                  {{ u.display_name || u.username }}
-                </span>
-                <span class="zuno-tag-count">{{ u.follower_count }}</span>
-              </button>
-            </div>
           </section>
 
           <div v-if="feedLoading" class="zuno-empty-card mn-text">ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…</div>
@@ -1685,6 +1645,7 @@ onBeforeUnmount(() => {
           ref="searchViewRef"
           :current-user-id="auth.user.value?.user_id"
           :trending="trendingTags"
+          :suggested="suggestedUsers"
           :search-posts="(q, c, s, f) => api.searchPosts(q, c, 20, s, f)"
           :search-users="(q, c, s) => api.searchUsers(q, c, 20, s)"
           :search-hashtags="(q, s) => api.searchHashtags(q, 20, s)"
