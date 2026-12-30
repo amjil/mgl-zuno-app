@@ -246,11 +246,11 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 		}
 		switch {
 		case parentReplyTo == nil:
-			// 回复顶层主帖 -> 一级评论
+			// Reply to a top-level post -> first-level comment
 			rp := *in.ReplyToPostID
 			rootPostID = &rp
 		case parentRootReply == nil:
-			// 回复一级评论 -> 二级楼中楼，归属该一级评论
+			// Reply to a first-level comment -> nested reply, belonging to that first-level comment
 			if parentRootPost != nil {
 				rp := *parentRootPost
 				rootPostID = &rp
@@ -261,7 +261,7 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 			rr := *in.ReplyToPostID
 			rootReplyID = &rr
 		default:
-			// 回复二级及更深评论 -> 扁平归拢至同一一级评论
+			// Reply to a second-level or deeper comment -> flatten under the same first-level comment
 			if parentRootPost != nil {
 				rp := *parentRootPost
 				rootPostID = &rp
@@ -734,7 +734,7 @@ func (s *Service) ListReplies(ctx context.Context, viewerID *uuid.UUID, postID u
 		viewerUUID = *viewerID
 	}
 
-	// 一级评论返回其下全部扁平化的二级/更深回复；主帖返回直属一级评论
+	// A first-level comment returns all flattened nested/deeper replies; a top-level post returns its direct first-level comments
 	whereParent := "p.reply_to_post_id = $1"
 	if target.ReplyToPostID != nil && target.RootReplyID == nil {
 		whereParent = "p.root_reply_id = $1"

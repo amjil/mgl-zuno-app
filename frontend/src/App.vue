@@ -169,7 +169,17 @@ const chat = useZunoChat({
   getOptionalToken: auth.getOptionalAccessToken,
   isOnMessagesPage,
   onIncomingMessage: (msg) => {
-    const rawText = typeof msg.content?.text === 'string' ? msg.content.text.trim() : '';
+    const content = msg.content as Record<string, unknown> | undefined;
+    const isVoice =
+      Boolean(content?.voice) ||
+      (msg.attachments ?? []).some(
+        (a) => a.metadata?.kind === 'voice' || a.attachment_type === 'audio',
+      );
+    if (isVoice) {
+      showToast('ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ — 🎙 ᠳᠠᠭᠤᠨ ᠵᠤᠷᠪᠤᠰ');
+      return;
+    }
+    const rawText = typeof content?.text === 'string' ? content.text.trim() : '';
     const preview = rawText ? Array.from(rawText).slice(0, 36).join('') : '';
     showToast(preview ? `ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ — ${preview}` : 'ᠰᠢᠨ᠎ᠡ ᠵᠤᠷᠪᠤᠰ');
   },
@@ -506,7 +516,7 @@ async function toggleSubReplies(parent: PostItem): Promise<void> {
   }
   st.expanded = true;
   if (st.loading) return;
-  // 首次展开或仅有本地刚插入的部分数据（少于真实 reply_count）时拉取服务端完整列表
+  // Fetch the full server list on first expand, or when only locally inserted items exist (fewer than the real reply_count)
   if (st.items.length === 0 || (st.items.length < parent.reply_count && !st.cursor)) {
     const seq = viewSeq;
     st.loading = true;
@@ -919,12 +929,12 @@ async function handleSubmitPost(payload: {
     const rootPostId = reply.root_post_id || payload.replyToPostId;
     const rootReplyId = reply.root_reply_id || '';
 
-    // 同步递增顶层主帖总评论数
+    // Increment the top-level post's total reply count
     syncPostAcrossLists(rootPostId, (p) => ({
       ...p,
       reply_count: p.reply_count + 1,
     }));
-    // 若是二级及更深回复，同步递增所属一级评论的楼中楼计数
+    // If this is a second-level or deeper reply, increment the parent first-level comment's nested reply count
     if (rootReplyId && rootReplyId !== rootPostId) {
       syncPostAcrossLists(rootReplyId, (p) => ({
         ...p,
@@ -941,7 +951,7 @@ async function handleSubmitPost(payload: {
       if (!st.items.some((p) => p.post_id === reply.post_id)) {
         st.items = [...st.items, reply];
       }
-      // 若之前未展开过且原本还有更早的楼中楼，顺带静默拉齐历史顺序
+      // If not previously expanded and older nested replies still exist, silently fetch them to restore chronological order
       const parentItem = detailReplies.value.find((r) => r.post_id === rootReplyId);
       if (wasEmpty && parentItem && parentItem.reply_count > 1) {
         const seq = viewSeq;
@@ -1846,7 +1856,7 @@ onBeforeUnmount(() => {
           </div>
 
           <template v-else-if="detailPost">
-            <!-- 从通知直达某条回复时，提供一键回到原帖的入口 -->
+            <!-- When opening a reply from a notification, offer a one-click jump back to the original post -->
             <button
               v-if="detailPost.reply_to_post_id"
               type="button"
@@ -1915,7 +1925,7 @@ onBeforeUnmount(() => {
                 @open-lightbox="lightbox = $event"
               />
 
-              <!-- 一级评论右侧：原地展开 / 收起二级楼中楼 -->
+              <!-- To the right of a first-level comment: expand / collapse nested replies in place -->
               <template
                 v-if="
                   !detailPost.reply_to_post_id &&

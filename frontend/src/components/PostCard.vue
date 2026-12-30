@@ -77,7 +77,7 @@ const showReplyTarget = computed(() => {
 const cardClickable = computed(() => !props.isDetail && !props.isReplyItem && !props.isSubReply);
 
 function handleReplyBtnClick(): void {
-  // 在信息流卡片上，已有评论时点评论图标直接进详情查看评论；详情/评论内始终打开回复框
+  // On feed cards, tapping the comment icon with existing replies opens the post detail; in detail/reply views always open the reply box
   if (cardClickable.value && props.post.reply_count > 0) {
     emit('openPost', props.post);
     return;

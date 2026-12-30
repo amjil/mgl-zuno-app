@@ -1,6 +1,6 @@
--- 两级扁平楼中楼索引列
--- root_post_id: 所属顶层主帖 ID（顶层主帖自身为 NULL）
--- root_reply_id: 所属一级评论 ID（顶层主帖与一级评论为 NULL，二级及以上指向所属一级评论）
+-- Two-level flattened nested-reply index columns
+-- root_post_id: owning top-level post ID (NULL on the top-level post itself)
+-- root_reply_id: owning first-level comment ID (NULL on top-level posts and first-level comments; second-level and deeper point to the owning first-level comment)
 ALTER TABLE posts
     ADD COLUMN IF NOT EXISTS root_post_id UUID REFERENCES posts(post_id),
     ADD COLUMN IF NOT EXISTS root_reply_id UUID REFERENCES posts(post_id);
@@ -13,7 +13,7 @@ CREATE INDEX IF NOT EXISTS idx_posts_root_post
     ON posts (root_post_id)
     WHERE deleted_at IS NULL AND root_post_id IS NOT NULL;
 
--- 幂等回填存量回复的线程归属
+-- Idempotently backfill thread ownership for existing replies
 WITH RECURSIVE chain AS (
     SELECT
         p.post_id,
@@ -43,7 +43,7 @@ WHERE p.post_id = c.post_id
   AND (p.root_post_id IS DISTINCT FROM c.root_post_id
        OR p.root_reply_id IS DISTINCT FROM c.root_reply_id);
 
--- 校准主帖总评论数与一级评论楼中楼计数（忽略一级父评已删除的孤立子评）
+-- Recalibrate top-level post total reply counts and first-level nested reply counts (ignore orphaned children whose first-level parent was deleted)
 UPDATE posts p
 SET reply_count = sub.cnt
 FROM (

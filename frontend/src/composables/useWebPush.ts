@@ -167,7 +167,7 @@ export function useWebPush(options: {
     }
 
     if (serverEnabled.value && vapidPublicKey) {
-      // 浏览器保留了旧 VAPID 公钥的订阅时，先退订再静默重订，避免推送阶段才报鉴权失败
+      // If the browser still has a subscription for an old VAPID public key, unsubscribe and silently resubscribe so auth does not fail later at push time
       if (!matchesVapidKey(existing, vapidPublicKey)) {
         try {
           await dropMismatchedSubscription(existing);
@@ -227,7 +227,7 @@ export function useWebPush(options: {
     let createdNewSub: PushSubscription | null = null;
 
     try {
-      // 显式开启时重新拉取当前 VAPID 公钥，避免复用过期内存缓存
+      // When explicitly enabling, refetch the current VAPID public key instead of reusing a stale in-memory cache
       try {
         const cfg = await options.api.getVapidKey();
         serverEnabled.value = Boolean(cfg.enabled && cfg.public_key);

@@ -79,13 +79,13 @@ const statusText = computed(() => {
           />
         </div>
 
-        <!-- Column 3A: Holding gesture guides (slide left cancel / slide up lock) -->
+        <!-- Column 3A: Holding gesture guides (slide up cancel / slide left lock) -->
         <div v-if="mode === 'holding' || mode === 'cancelling'" class="mgl-voice-hud-guides">
           <div
             class="mgl-voice-guide-pill"
             :class="{ 'is-cancel-hot': mode === 'cancelling' || cancelProgress > 0.75 }"
           >
-            <span class="mgl-voice-guide-ico" aria-hidden="true">←</span>
+            <span class="mgl-voice-guide-ico" aria-hidden="true">↑</span>
             <span class="mn-text">
               {{ mode === 'cancelling' ? 'ᠲᠠᠯᠪᠢᠵᠤ ᠪᠣᠯᠢᠬᠤ' : 'ᠪᠣᠯᠢᠬᠤ' }}
             </span>
@@ -95,7 +95,7 @@ const statusText = computed(() => {
             class="mgl-voice-guide-pill"
             :class="{ 'is-lock-hot': lockProgress > 0.65 }"
           >
-            <span class="mgl-voice-guide-ico" aria-hidden="true">↑</span>
+            <span class="mgl-voice-guide-ico" aria-hidden="true">←</span>
             <span class="mn-text">ᠲᠦᠭᠵᠢᠬᠦ</span>
           </div>
         </div>

@@ -1024,7 +1024,7 @@ a:focus-visible {
   -webkit-writing-mode: vertical-lr;
   text-orientation: mixed;
   display: flex;
-  flex-direction: column; /* left -> right 菜单项横向并排 */
+  flex-direction: column; /* left -> right: menu items side by side */
   align-items: stretch;
   gap: 0.35rem;
   padding: 0.48rem;
@@ -1044,7 +1044,7 @@ a:focus-visible {
   font-size: 15px;
   font-weight: 600;
   display: inline-flex;
-  flex-direction: row; /* 顶部图标 + 下方竖排蒙文 */
+  flex-direction: row; /* icon on top, vertical Mongolian text below */
   align-items: center;
   gap: 0.42rem;
   cursor: pointer;
@@ -1196,7 +1196,7 @@ a:focus-visible {
   border-radius: 0.9rem;
   background: rgba(37, 99, 235, 0.035);
   display: flex;
-  flex-direction: column; /* vertical-lr 中自左向右排列子回复 */
+  flex-direction: column; /* in vertical-lr, lay out child replies left to right */
   align-items: stretch;
   gap: 0.55rem;
   box-sizing: border-box;
@@ -1291,7 +1291,7 @@ a:focus-visible {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: flex-start; /* 紧跟头像下方排布，去掉中间空洞并避开左下角 ≡ 按钮 */
+  justify-content: flex-start; /* sit under the avatar, drop the empty gap, and avoid the bottom-left ≡ button */
   gap: 0.75rem;
 }
 
@@ -1444,7 +1444,7 @@ a:focus-visible {
   border: 1px solid var(--mn-line);
   box-shadow: var(--zuno-shadow-sm);
   display: flex;
-  flex-direction: column; /* left -> right: 身份列 | [简介列] */
+  flex-direction: column; /* left -> right: identity column | [bio column] */
   align-items: stretch;
   gap: 0.55rem;
   cursor: pointer;
@@ -1460,7 +1460,7 @@ a:focus-visible {
   flex: 0 0 auto;
   height: 100%;
   display: flex;
-  flex-direction: row; /* top -> bottom: 头像 | 显示名 | @handle | 粉丝数 */
+  flex-direction: row; /* top -> bottom: avatar | display name | @handle | follower count */
   align-items: center;
   gap: 0.45rem;
 }
@@ -1494,7 +1494,7 @@ a:focus-visible {
   height: 100%;
   width: auto;
   display: flex;
-  flex-direction: column; /* left -> right: 分类标签列 | 搜索输入列 */
+  flex-direction: column; /* left -> right: category tabs column | search input column */
   align-items: stretch;
   gap: 0.5rem;
   padding: 0.7rem 0.55rem;
@@ -1510,7 +1510,7 @@ a:focus-visible {
   min-width: auto;
   height: 100%;
   display: flex;
-  flex-direction: column; /* left -> right: 主搜索列 | [高级筛选列] */
+  flex-direction: column; /* left -> right: main search column | [advanced filters column] */
   align-items: stretch;
   gap: 0.5rem;
 }
@@ -1519,7 +1519,7 @@ a:focus-visible {
   flex: 0 0 auto;
   height: 100%;
   display: flex;
-  flex-direction: row; /* top -> bottom: 输入框 | 操作按钮 */
+  flex-direction: row; /* top -> bottom: input | action buttons */
   align-items: center;
   gap: 0.5rem;
 }
@@ -2592,7 +2592,7 @@ a:focus-visible {
   overflow-y: hidden;
   display: flex;
   flex-direction: column; /* left -> right */
-  align-items: stretch; /* 所有会话列上下齐平，消除参差感 */
+  align-items: stretch; /* keep all conversation columns flush top and bottom */
   gap: 0.5rem;
   padding:
     calc(0.75rem + var(--mn-safe-top, 0px))
@@ -2618,7 +2618,7 @@ a:focus-visible {
   background: var(--mn-surface);
   color: var(--mn-text);
   display: flex;
-  flex-direction: column; /* left -> right: 身份列 | [摘要列] */
+  flex-direction: column; /* left -> right: identity column | [preview column] */
   align-items: stretch;
   gap: 0.35rem;
   cursor: pointer;
@@ -2644,7 +2644,7 @@ a:focus-visible {
   flex: 0 0 auto;
   height: 100%;
   display: flex;
-  flex-direction: row; /* top -> bottom: 头像 | 名称 | 底部时间与未读 */
+  flex-direction: row; /* top -> bottom: avatar | name | time and unread at the bottom */
   align-items: center;
   gap: 0.48rem;
 }
@@ -2654,7 +2654,7 @@ a:focus-visible {
   flex: 0 0 auto;
   width: 2.15rem;
   height: 2.15rem;
-  border-radius: 50%; /* 与聊天页圆形头像保持统一 */
+  border-radius: 50%; /* match the circular avatars on the chat page */
   color: #ffffff;
   font-family: var(--mn-font-ui);
   font-size: 12px;
@@ -2682,7 +2682,7 @@ a:focus-visible {
 }
 
 .zuno-dm-item-foot {
-  margin-inline-start: auto; /* 推至列尾底部 */
+  margin-inline-start: auto; /* push to the bottom of the column */
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -2701,7 +2701,7 @@ a:focus-visible {
 .zuno-dm-item-preview {
   flex: 0 1 auto;
   margin: 0;
-  padding-top: 2.6rem; /* 与头像下方名称起始线齐平 */
+  padding-top: 2.6rem; /* align with the name baseline under the avatar */
   padding-left: 0.35rem;
   border-left: 1px solid var(--mn-line);
   font-size: 13.5px;
@@ -2877,10 +2877,10 @@ a:focus-visible {
   height: auto;
   max-height: min(100%, var(--zuno-dm-max-h));
   margin-left: 0.9rem;
-  align-self: flex-start; /* 对方贴顶 */
+  align-self: flex-start; /* peer messages stick to the top */
   display: flex;
   flex-direction: row; /* top -> bottom: avatar | bubble | time */
-  align-items: flex-start; /* 左对齐：多列长消息头像锚在左上角 */
+  align-items: flex-start; /* left align: avatar of a multi-column long message anchors at the top-left */
   gap: 0.42rem;
   box-sizing: border-box;
 }
@@ -2891,16 +2891,16 @@ a:focus-visible {
 }
 
 .zuno-dm-msg.is-grouped-prev {
-  margin-left: 0.34rem; /* 同一人连发紧密成簇 */
+  margin-left: 0.34rem; /* consecutive messages from the same person cluster tightly */
 }
 
 .zuno-dm-msg.is-mine {
-  align-self: flex-end; /* 本人贴底 */
+  align-self: flex-end; /* own messages stick to the bottom */
   flex-direction: row-reverse; /* bottom -> top: avatar | bubble | time */
-  align-items: flex-end; /* 右对齐：多列长消息头像锚在右下角，形成对角线对称 */
+  align-items: flex-end; /* right align: avatar of a multi-column long message anchors at the bottom-right, forming diagonal symmetry */
 }
 
-/* 固定高度头像槽位：连发隐藏头像时保持所有气泡基准线齐平 */
+/* fixed-height avatar slot: keep all bubble baselines aligned when consecutive messages hide the avatar */
 .zuno-dm-avatar-slot {
   writing-mode: horizontal-tb;
   flex: 0 0 2rem;
@@ -2959,7 +2959,7 @@ a:focus-visible {
 }
 
 .zuno-dm-msg.has-tail:not(.is-mine) .zuno-dm-card {
-  border-top-left-radius: 0.28rem; /* 指向左上头像 */
+  border-top-left-radius: 0.28rem; /* points to the top-left avatar */
 }
 
 .zuno-dm-msg.is-mine .zuno-dm-card {
@@ -2970,7 +2970,7 @@ a:focus-visible {
 }
 
 .zuno-dm-msg.is-mine.has-tail .zuno-dm-card {
-  border-bottom-right-radius: 0.28rem; /* 指向右下头像 */
+  border-bottom-right-radius: 0.28rem; /* points to the bottom-right avatar */
 }
 
 .zuno-dm-msg.is-bare .zuno-dm-card {
@@ -3058,7 +3058,7 @@ a:focus-visible {
   font-size: 11px;
 }
 
-/* 语音气泡与文字气泡风格统一 */
+/* keep voice bubbles visually consistent with text bubbles */
 .zuno-dm-msg .mgl-voice-bubble {
   height: min(14.5rem, calc(var(--zuno-dm-max-h) - 5.5rem));
   border-color: var(--mn-line);
@@ -3821,13 +3821,13 @@ mgl-candidates[variant="bar"] {
     transform: scale(0.94);
   }
 
-  /* 聊天具体对话页与键盘弹起时隐藏悬浮菜单按钮 */
+  /* hide the floating menu button on the chat thread page and when the keyboard is open */
   :root.zuno-dm-chat-open .zuno-nav-fab,
   :root.zuno-kb-open .zuno-nav-fab {
     display: none;
   }
 
-  /* 二级页悬浮返回键靠左对齐，并给顶部留白防止滚到最左时遮挡首卡头像 */
+  /* left-align the floating back button on secondary pages, and leave top padding so it does not cover the first card avatar when scrolled to the far left */
   .zuno-float-back {
     left: calc(0.65rem + var(--mn-safe-left, 0px));
   }
@@ -3837,7 +3837,7 @@ mgl-candidates[variant="bar"] {
     padding-inline-start: calc(3.35rem + var(--mn-safe-top, 0px));
   }
 
-  /* 底部留出菜单按钮高度，避免压住最左侧筛选栏、搜索面板或主页操作按钮 */
+  /* reserve space at the bottom for the menu button so it does not cover the leftmost filter bar, search panel, or profile action buttons */
   .zuno-dm-filter-rail,
   .zuno-explore-sort,
   .zuno-profile-card,
@@ -4049,7 +4049,7 @@ mgl-candidates[variant="bar"] {
   -webkit-writing-mode: vertical-lr;
   text-orientation: mixed;
   display: flex;
-  flex-direction: column; /* left -> right: 菜单项横向并排 */
+  flex-direction: column; /* left -> right: menu items side by side */
   align-items: stretch;
   gap: 0.35rem;
   padding: 0.45rem;
@@ -4069,7 +4069,7 @@ mgl-candidates[variant="bar"] {
   font-size: 15px;
   font-weight: 600;
   display: inline-flex;
-  flex-direction: row; /* 顶部图标 + 下方竖排蒙文 */
+  flex-direction: row; /* icon on top, vertical Mongolian text below */
   align-items: center;
   gap: 0.42rem;
   cursor: pointer;

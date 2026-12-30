@@ -287,7 +287,7 @@ const dayGroups = computed<DayGroup[]>(() => {
       return {
         msg,
         isMine,
-        // 对方在簇首(左上)显示头像，本人在簇尾(右下)显示头像
+        // Peer avatars show at the cluster start (top-left); own avatars show at the cluster end (bottom-right)
         showAvatar: isMine ? !isGroupedNext : !isGroupedPrev,
         showSender: inGroup && !isMine && !isGroupedPrev,
         showTime: !isGroupedNext || msg.delivery_status !== 'sent',
@@ -684,7 +684,7 @@ async function openCtxMenu(msg: UIMessage, clientX: number, clientY: number): Pr
 function onCardPointerDown(e: PointerEvent, msg: UIMessage): void {
   if (e.pointerType === 'mouse' || msg.deleted_at) return;
   const target = e.target as HTMLElement | null;
-  if (target?.closest('.mgl-voice-play, .mgl-voice-speed, .zuno-dm-sender')) return;
+  if (target?.closest('.mgl-voice-play, .mgl-voice-speed, .mgl-voice-wave, .zuno-dm-sender')) return;
 
   const nowMs = Date.now();
   if (!extractCopyableText(msg) && !canRecallMessage(msg, nowMs)) return;
@@ -1151,7 +1151,7 @@ onMounted(async () => {
                   @click.capture="onCardClickCapture"
                   @contextmenu="onCardContextMenu($event, item.msg)"
                 >
-                  <!-- 群聊对方簇首显示轻量昵称列，不影响气泡外沿对齐 -->
+                  <!-- In group chats, show a lightweight sender-name column at the peer cluster start without affecting bubble edge alignment -->
                   <button
                     v-if="item.showSender"
                     type="button"
@@ -1303,7 +1303,7 @@ onMounted(async () => {
           class="mgl-voice-quick-fab mgl-voice-hold-btn"
           :class="{ 'is-holding': isVoiceHolding }"
           aria-label="Hold to record voice message"
-          title="按住说话 (最长60秒)"
+          title="ᠳᠠᠷᠤᠵᠤ ᠶᠠᠷᠢᠬᠤ (60s)"
           @contextmenu.prevent
           @touchstart.stop
           @pointerdown="voice.onTriggerPointerDown"
