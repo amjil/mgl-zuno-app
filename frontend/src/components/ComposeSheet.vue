@@ -285,7 +285,7 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="visibility = visibility === 'public' ? 'followers' : 'public'"
         >
-          {{ visibility === 'public' ? 'ᠨᠡᠢᠲᠡ\u202Fᠳᠦ' : 'ᠳᠠᠭᠠᠭᠴᠢ\u202Fᠳᠤ' }}
+          {{ visibility === 'public' ? 'ᠨᠡᠢᠲᠡ ᠳᠦ' : 'ᠳᠠᠭᠠᠭᠴᠢ ᠳᠤ' }}
         </button>
 
         <button

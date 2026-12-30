@@ -21,6 +21,23 @@ func TestValidateUsername(t *testing.T) {
 	}
 }
 
+func TestValidateUsername_MongolianFVSFolding(t *testing.T) {
+	t.Parallel()
+
+	disp, norm1, err := ValidateUsername("ᠮᠣᠩᠭᠣᠯ\u180B")
+	if err != nil || disp != "ᠮᠣᠩᠭᠣᠯ\u180B" || norm1 != "ᠮᠣᠩᠭᠣᠯ" {
+		t.Fatalf("unexpected result: disp=%q norm=%q err=%v", disp, norm1, err)
+	}
+	if _, norm2, err := ValidateUsername("ᠮᠣᠩᠭᠣᠯ"); err != nil || norm1 != norm2 {
+		t.Fatalf("expected identical normalized username: %q vs %q (err=%v)", norm1, norm2, err)
+	}
+	for _, bad := range []string{"ᠠ\u180B\u180C", "admin\u180B", "abc-\u180B"} {
+		if _, _, err := ValidateUsername(bad); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("expected %q rejected, got %v", bad, err)
+		}
+	}
+}
+
 func TestValidateWebsite(t *testing.T) {
 	t.Parallel()
 

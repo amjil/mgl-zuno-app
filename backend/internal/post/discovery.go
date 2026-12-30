@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"mgl-zuno-app/internal/user"
 )
 
 const searchContextTimeout = 4 * time.Second
@@ -505,7 +507,7 @@ type SearchPostsFilter struct {
 
 // SearchPostsFiltered extends pg_trgm post search with author, has_media, and time-range filters.
 func (s *Service) SearchPostsFiltered(ctx context.Context, viewerID *uuid.UUID, in SearchPostsFilter) (*PageResult, error) {
-	authorNorm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Author), "@"))
+	authorNorm := user.NormalizeUsername(in.Author)
 	rawQuery := strings.TrimSpace(in.Query)
 
 	hasOtherFilter := authorNorm != "" || in.HasMedia || in.After != nil || in.Before != nil

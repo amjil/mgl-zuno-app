@@ -48,6 +48,16 @@ func TestExtractMentions_IgnoresEmails(t *testing.T) {
 	}
 }
 
+func TestExtractMentions_MongolianFVSFolding(t *testing.T) {
+	t.Parallel()
+
+	content := "ᠰᠠᠢᠨ @ᠮᠣᠩᠭᠣᠯ\u180B ᠪᠠ @ᠮᠣᠩᠭᠣᠯ ᠮᠥᠨ @ᠪᠠᠢᠨ\u180Eᠠ!"
+	mentions := ExtractMentions(content)
+	if len(mentions) != 2 || mentions[0] != "ᠮᠣᠩᠭᠣᠯ" || mentions[1] != "ᠪᠠᠢᠨᠠ" {
+		t.Fatalf("unexpected folded mentions: %+v", mentions)
+	}
+}
+
 func TestHasTokenWithMinAlnum(t *testing.T) {
 	t.Parallel()
 

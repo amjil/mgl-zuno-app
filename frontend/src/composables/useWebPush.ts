@@ -31,6 +31,22 @@ function extractKeys(sub: PushSubscription | PushSubscriptionJSON): WebPushSubsc
   };
 }
 
+function matchesVapidKey(sub: PushSubscription, expectedBase64Key: string): boolean {
+  const raw = sub.options?.applicationServerKey;
+  if (!raw || !expectedBase64Key) return false;
+  try {
+    const current = new Uint8Array(raw);
+    const expected = urlBase64ToUint8Array(expectedBase64Key);
+    if (current.byteLength !== expected.byteLength) return false;
+    for (let i = 0; i < current.byteLength; i++) {
+      if (current[i] !== expected[i]) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function formatError(stage: string, err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (/failed to fetch/i.test(msg)) {
@@ -108,6 +124,18 @@ export function useWebPush(options: {
     }
   }
 
+  async function dropMismatchedSubscription(sub: PushSubscription): Promise<void> {
+    try {
+      await options.api.deletePushSubscription(sub.endpoint);
+      if (readPendingUnsubEndpoint() === sub.endpoint) {
+        clearPendingUnsubEndpoint();
+      }
+    } catch {
+      writePendingUnsubEndpoint(sub.endpoint);
+    }
+    await sub.unsubscribe();
+  }
+
   async function refreshState(): Promise<void> {
     error.value = '';
     if (!supported.value) return;
@@ -138,7 +166,46 @@ export function useWebPush(options: {
       return;
     }
 
-    if (serverEnabled.value) {
+    if (serverEnabled.value && vapidPublicKey) {
+      // 浏览器保留了旧 VAPID 公钥的订阅时，先退订再静默重订，避免推送阶段才报鉴权失败
+      if (!matchesVapidKey(existing, vapidPublicKey)) {
+        try {
+          await dropMismatchedSubscription(existing);
+        } catch {
+          subscribed.value = false;
+          return;
+        }
+        if (Notification.permission !== 'granted') {
+          subscribed.value = false;
+          return;
+        }
+        try {
+          const fresh = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+          });
+          const freshKeys = extractKeys(fresh);
+          if (!freshKeys) {
+            await fresh.unsubscribe().catch(() => {});
+            subscribed.value = false;
+            return;
+          }
+          try {
+            await options.api.savePushSubscription(freshKeys);
+            if (readPendingUnsubEndpoint() === freshKeys.endpoint) {
+              clearPendingUnsubEndpoint();
+            }
+            subscribed.value = true;
+          } catch {
+            await fresh.unsubscribe().catch(() => {});
+            subscribed.value = false;
+          }
+        } catch {
+          subscribed.value = false;
+        }
+        return;
+      }
+
       const keys = extractKeys(existing);
       if (keys) {
         try {
@@ -160,14 +227,13 @@ export function useWebPush(options: {
     let createdNewSub: PushSubscription | null = null;
 
     try {
-      if (!vapidPublicKey) {
-        try {
-          const cfg = await options.api.getVapidKey();
-          serverEnabled.value = Boolean(cfg.enabled && cfg.public_key);
-          vapidPublicKey = cfg.public_key || '';
-        } catch (err) {
-          throw new Error(formatError('vapid-key', err));
-        }
+      // 显式开启时重新拉取当前 VAPID 公钥，避免复用过期内存缓存
+      try {
+        const cfg = await options.api.getVapidKey();
+        serverEnabled.value = Boolean(cfg.enabled && cfg.public_key);
+        vapidPublicKey = cfg.public_key || '';
+      } catch (err) {
+        throw new Error(formatError('vapid-key', err));
       }
       if (!serverEnabled.value || !vapidPublicKey) {
         throw new Error('Server Web Push (VAPID) is not configured');
@@ -183,6 +249,15 @@ export function useWebPush(options: {
       if (!reg) throw new Error('Service Worker not ready');
 
       let sub = await reg.pushManager.getSubscription();
+      if (sub && !matchesVapidKey(sub, vapidPublicKey)) {
+        try {
+          await dropMismatchedSubscription(sub);
+        } catch (err) {
+          throw new Error(formatError('unsubscribe-stale', err));
+        }
+        sub = null;
+      }
+
       if (!sub) {
         try {
           sub = await reg.pushManager.subscribe({
@@ -207,7 +282,9 @@ export function useWebPush(options: {
         throw new Error(formatError('save-subscription', err));
       }
 
-      clearPendingUnsubEndpoint();
+      if (readPendingUnsubEndpoint() === keys.endpoint) {
+        clearPendingUnsubEndpoint();
+      }
       subscribed.value = true;
       return true;
     } catch (err) {

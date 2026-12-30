@@ -33,7 +33,7 @@ const emit = defineEmits<{
   <section class="zuno-pref-card zuno-settings-panel is-device-push">
     <div class="zuno-pref-card-head">
       <span class="zuno-pref-badge">WEB PUSH</span>
-      <h3 class="zuno-pref-title mn-text">ᠲᠥᠬᠥᠭᠡᠷᠦᠮᠵᠢ&#x202F;ᠶᠢᠨ ᠲᠦᠯᠬᠢᠯᠲᠡ</h3>
+      <h3 class="zuno-pref-title mn-text">ᠲᠥᠬᠥᠭᠡᠷᠦᠮᠵᠢ ᠶᠢᠨ ᠲᠦᠯᠬᠢᠯᠲᠡ</h3>
     </div>
 
     <div class="zuno-pref-switches">
@@ -76,7 +76,7 @@ const emit = defineEmits<{
   <section class="zuno-pref-card zuno-settings-panel">
     <div class="zuno-pref-card-head">
       <span class="zuno-pref-badge">THEME</span>
-      <h3 class="zuno-pref-title mn-text">ᠥᠩᠭᠡ&#x202F;ᠶᠢᠨ ᠲᠣᠬᠢᠷᠠᠭᠤᠯᠭ᠎ᠠ</h3>
+      <h3 class="zuno-pref-title mn-text">ᠥᠩᠭᠡ ᠶᠢᠨ ᠲᠣᠬᠢᠷᠠᠭᠤᠯᠭ᠎ᠠ</h3>
     </div>
 
     <div class="zuno-pref-switches">
@@ -147,7 +147,7 @@ const emit = defineEmits<{
           class="zuno-vbtn primary mn-text"
           @click="emit('openAdmin')"
         >
-          ᠬᠢᠨᠠᠯᠲᠠ&#x202F;ᠶᠢᠨ ᠰᠠᠮᠪᠠᠷ᠎ᠠ
+          ᠬᠢᠨᠠᠯᠲᠠ ᠶᠢᠨ ᠰᠠᠮᠪᠠᠷ᠎ᠠ
         </button>
       </div>
 
@@ -156,7 +156,7 @@ const emit = defineEmits<{
           ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
         </button>
         <button type="button" class="zuno-vbtn mn-text" @click="emit('openMutes')">
-          ᠳᠠᠭᠤ&#x202F;ᠶᠢ ᠬᠠᠭᠠᠭᠰᠠᠨ
+          ᠳᠠᠭᠤ ᠶᠢ ᠬᠠᠭᠠᠭᠰᠠᠨ
         </button>
         <button type="button" class="zuno-vbtn danger mn-text" @click="emit('logout')">
           ᠭᠠᠷᠬᠤ

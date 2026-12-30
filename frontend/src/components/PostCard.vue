@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import type { PostItem } from '../api/zuno';
 import { tokenizePostText } from '../utils/postText';
 import AvatarInitial from './AvatarInitial.vue';
@@ -85,6 +85,83 @@ function openImage(index: number): void {
     emit('openLightbox', { urls, index: mappedIdx });
   }
 }
+
+const moreOpen = ref(false);
+const moreBtnRef = ref<HTMLElement | null>(null);
+const moreMenuRef = ref<HTMLElement | null>(null);
+const moreMenuStyle = ref<Record<string, string>>({});
+
+function positionMoreMenu(): void {
+  const anchor = moreBtnRef.value;
+  const menu = moreMenuRef.value;
+  if (!anchor || !menu) return;
+
+  const aRect = anchor.getBoundingClientRect();
+  const mRect = menu.getBoundingClientRect();
+  const vw = window.visualViewport?.width ?? window.innerWidth;
+  const vh = window.visualViewport?.height ?? window.innerHeight;
+  const pad = 10;
+
+  let left = aRect.left - mRect.width - 8;
+  if (left < pad) {
+    left = Math.min(vw - mRect.width - pad, aRect.right + 8);
+  }
+  left = Math.max(pad, Math.min(vw - mRect.width - pad, left));
+
+  const top = Math.max(pad, Math.min(vh - mRect.height - pad, aRect.bottom - mRect.height));
+  moreMenuStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(top)}px`,
+  };
+}
+
+function onMoreKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') closeMoreMenu();
+}
+
+function onMoreScrollOrResize(): void {
+  closeMoreMenu();
+}
+
+function bindMoreListeners(): void {
+  window.addEventListener('keydown', onMoreKeydown);
+  window.addEventListener('scroll', onMoreScrollOrResize, true);
+  window.addEventListener('resize', onMoreScrollOrResize);
+}
+
+function unbindMoreListeners(): void {
+  window.removeEventListener('keydown', onMoreKeydown);
+  window.removeEventListener('scroll', onMoreScrollOrResize, true);
+  window.removeEventListener('resize', onMoreScrollOrResize);
+}
+
+function closeMoreMenu(): void {
+  if (!moreOpen.value) return;
+  moreOpen.value = false;
+  unbindMoreListeners();
+}
+
+async function toggleMoreMenu(): Promise<void> {
+  if (moreOpen.value) {
+    closeMoreMenu();
+    return;
+  }
+  moreOpen.value = true;
+  bindMoreListeners();
+  await nextTick();
+  positionMoreMenu();
+}
+
+function runMoreAction(action: 'share' | 'shareDm' | 'edit' | 'delete' | 'report'): void {
+  closeMoreMenu();
+  if (action === 'share') emit('share', props.post);
+  else if (action === 'shareDm') emit('shareDm', props.post);
+  else if (action === 'edit') emit('edit', props.post);
+  else if (action === 'delete') emit('delete', props.post);
+  else emit('report', props.post);
+}
+
+onBeforeUnmount(unbindMoreListeners);
 </script>
 
 <template>
@@ -287,8 +364,8 @@ function openImage(index: number): void {
         @click="emit('quote', post)"
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+          <path d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3a1 1 0 0 1 1 1v7a4 4 0 0 1-4 4" />
+          <path d="M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3a1 1 0 0 1 1 1v7a4 4 0 0 1-4 4" />
         </svg>
       </button>
 
@@ -308,18 +385,6 @@ function openImage(index: number): void {
       <button
         type="button"
         class="zuno-act-btn"
-        title="ᠬᠤᠪᠢᠶᠠᠬᠤ (Copy link)"
-        @click="emit('share', post)"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-        </svg>
-      </button>
-
-      <button
-        type="button"
-        class="zuno-act-btn"
         :class="{ 'is-bookmarked': post.is_bookmarked }"
         title="ᠬᠠᠳᠠᠭᠠᠯᠠᠬᠤ (Bookmark)"
         @click="emit('toggleBookmark', post)"
@@ -330,57 +395,109 @@ function openImage(index: number): void {
       </button>
 
       <button
-        v-if="currentUserId"
+        ref="moreBtnRef"
         type="button"
-        class="zuno-act-btn"
-        title="ᠵᠤᠷᠪᠤᠰ&#x202F;ᠲᠤ ᠬᠤᠪᠢᠶᠠᠬᠤ (Send to chat)"
-        @click="emit('shareDm', post)"
+        class="zuno-act-btn is-more"
+        :class="{ active: moreOpen }"
+        title="ᠪᠤᠰᠤᠳ (More)"
+        aria-haspopup="menu"
+        :aria-expanded="moreOpen"
+        @click="toggleMoreMenu"
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="22" y1="2" x2="11" y2="13" />
-          <polygon points="22 2 15 22 11 13 2 9 22 2" />
-        </svg>
-      </button>
-
-      <button
-        v-if="isMine"
-        type="button"
-        class="zuno-act-btn"
-        title="ᠵᠠᠰᠠᠬᠤ (Edit)"
-        @click="emit('edit', post)"
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 20h9" />
-          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-        </svg>
-      </button>
-
-      <button
-        v-if="isMine"
-        type="button"
-        class="zuno-act-btn is-delete"
-        title="ᠤᠰᠠᠳᠬᠠᠬᠤ (Delete)"
-        @click="emit('delete', post)"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="3 6 5 6 21 6" />
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-          <path d="M10 11v6M14 11v6" />
-        </svg>
-      </button>
-
-      <button
-        v-else
-        type="button"
-        class="zuno-act-btn is-delete"
-        title="ᠮᠡᠳᠡᠭᠳᠡᠬᠦ (Report)"
-        @click="emit('report', post)"
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-          <line x1="4" y1="22" x2="4" y2="15" />
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="5" cy="12" r="1.8" />
+          <circle cx="12" cy="12" r="1.8" />
+          <circle cx="19" cy="12" r="1.8" />
         </svg>
       </button>
     </footer>
+
+    <Teleport to="body">
+      <div
+        v-if="moreOpen"
+        class="zuno-post-menu-backdrop"
+        @click.stop="closeMoreMenu"
+        @contextmenu.prevent="closeMoreMenu"
+      >
+        <div
+          ref="moreMenuRef"
+          class="zuno-post-menu"
+          :style="moreMenuStyle"
+          role="menu"
+          aria-label="Post actions"
+          @click.stop
+        >
+          <button
+            type="button"
+            role="menuitem"
+            class="zuno-post-menu__item"
+            @click="runMoreAction('share')"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+            </svg>
+            <span class="mn-text">ᠬᠤᠪᠢᠶᠠᠬᠤ</span>
+          </button>
+
+          <button
+            v-if="currentUserId"
+            type="button"
+            role="menuitem"
+            class="zuno-post-menu__item"
+            @click="runMoreAction('shareDm')"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+            <span class="mn-text">ᠵᠤᠷᠪᠤᠰ ᠲᠤ ᠢᠯᠡᠭᠡᠬᠦ</span>
+          </button>
+
+          <button
+            v-if="isMine"
+            type="button"
+            role="menuitem"
+            class="zuno-post-menu__item"
+            @click="runMoreAction('edit')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+            <span class="mn-text">ᠵᠠᠰᠠᠬᠤ</span>
+          </button>
+
+          <button
+            v-if="isMine"
+            type="button"
+            role="menuitem"
+            class="zuno-post-menu__item is-danger"
+            @click="runMoreAction('delete')"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6M14 11v6" />
+            </svg>
+            <span class="mn-text">ᠤᠰᠠᠳᠬᠠᠬᠤ</span>
+          </button>
+
+          <button
+            v-else
+            type="button"
+            role="menuitem"
+            class="zuno-post-menu__item is-danger"
+            @click="runMoreAction('report')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+              <line x1="4" y1="22" x2="4" y2="15" />
+            </svg>
+            <span class="mn-text">ᠮᠡᠳᠡᠭᠳᠡᠬᠦ</span>
+          </button>
+        </div>
+      </div>
+    </Teleport>
   </article>
 </template>

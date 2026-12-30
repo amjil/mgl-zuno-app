@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="zuno-vform-col">
-          <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ&#x202F;ᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
+          <label class="zuno-vform-label mn-text">ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢᠨ ᠨᠡᠷ᠎ᠡ</label>
           <VerticalTextInput
             ref="usernameInputRef"
             v-model="username"
@@ -241,7 +241,7 @@ onBeforeUnmount(() => {
             :class="{ primary: isPrivate }"
             @click="isPrivate = !isPrivate"
           >
-            {{ isPrivate ? 'ᠨᠢᠭᠤᠴᠠ' : 'ᠨᠡᠢᠲᠡ\u202Fᠳᠦ' }}
+            {{ isPrivate ? 'ᠨᠢᠭᠤᠴᠠ' : 'ᠨᠡᠢᠲᠡ ᠳᠦ' }}
           </button>
         </div>
       </div>

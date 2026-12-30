@@ -74,8 +74,17 @@ function isMongolian(text: string): boolean {
             <button type="button" class="zuno-vbtn mn-text" @click="emit('editProfile')">
               ᠵᠠᠰᠠᠬᠤ
             </button>
-            <button type="button" class="zuno-icon-btn bordered" title="Blocked users" @click="emit('openBlocks')">
-              🚫
+            <button
+              type="button"
+              class="zuno-icon-btn bordered"
+              title="ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ (Blocked users)"
+              aria-label="Blocked users"
+              @click="emit('openBlocks')"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+              </svg>
             </button>
           </template>
 
@@ -124,10 +133,14 @@ function isMongolian(text: string): boolean {
             <button
               type="button"
               class="zuno-icon-btn bordered"
-              title="Report user"
+              title="ᠮᠡᠳᠡᠭᠳᠡᠬᠦ (Report user)"
+              aria-label="Report user"
               @click="emit('reportUser')"
             >
-              ⚑
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                <line x1="4" y1="22" x2="4" y2="15" />
+              </svg>
             </button>
           </template>
         </div>
@@ -150,7 +163,7 @@ function isMongolian(text: string): boolean {
       </div>
 
       <p v-if="profile.is_blocked && !isOwnProfile" class="zuno-profile-bio mn-text">
-        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ&#x202F;ᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
+        ᠡᠨᠡ ᠬᠡᠷᠡᠭᠯᠡᠭᠴᠢ ᠶᠢ ᠬᠣᠷᠢᠭᠯᠠᠭᠰᠠᠨ
       </p>
 
       <p

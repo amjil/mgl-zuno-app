@@ -25,6 +25,7 @@ import (
 
 	"mgl-zuno-app/internal/events"
 	"mgl-zuno-app/internal/storageclient"
+	"mgl-zuno-app/internal/user"
 )
 
 const (
@@ -503,7 +504,12 @@ func (h *OAuthHandler) ensureLocalUser(ctx context.Context, userID uuid.UUID, us
 		return tx.Commit(ctx)
 	}
 
-	base := truncateRunes(username, 32)
+	base := truncateRunes(strings.TrimSpace(username), 32)
+	normBase := user.NormalizeUsername(base)
+	if normBase == "" {
+		base = "u_" + userID.String()[:8]
+		normBase = user.NormalizeUsername(base)
+	}
 	display := truncateRunes(displayName, 100)
 	finalUsername := base
 
@@ -511,7 +517,7 @@ func (h *OAuthHandler) ensureLocalUser(ctx context.Context, userID uuid.UUID, us
 		INSERT INTO users (user_id, username, normalized_username, display_name, status)
 		VALUES ($1, $2, $3, $4, 'active')
 		ON CONFLICT (normalized_username) DO NOTHING
-	`, userID, base, strings.ToLower(base), display)
+	`, userID, base, normBase, display)
 	if err != nil {
 		return err
 	}
@@ -523,7 +529,7 @@ func (h *OAuthHandler) ensureLocalUser(ctx context.Context, userID uuid.UUID, us
 			INSERT INTO users (user_id, username, normalized_username, display_name, status)
 			VALUES ($1, $2, $3, $4, 'active')
 			ON CONFLICT (user_id) DO NOTHING
-		`, userID, finalUsername, strings.ToLower(finalUsername), display)
+		`, userID, finalUsername, user.NormalizeUsername(finalUsername), display)
 		if err != nil {
 			return err
 		}

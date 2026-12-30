@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/text/unicode/norm"
+
+	"mgl-zuno-app/internal/user"
 )
 
 const (
@@ -207,12 +209,12 @@ func ExtractMentions(content string) []string {
 		}
 
 		token := strings.Trim(string(runes[i+1:j]), "_-")
-		n := utf8.RuneCountInString(token)
+		normUser := strings.Trim(user.NormalizeUsername(token), "_-")
+		n := utf8.RuneCountInString(normUser)
 		if n < 3 || n > 32 {
 			i = j - 1
 			continue
 		}
-		normUser := strings.ToLower(token)
 		if _, dup := seen[normUser]; !dup {
 			seen[normUser] = struct{}{}
 			out = append(out, normUser)

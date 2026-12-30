@@ -210,7 +210,7 @@ function formatShortTime(iso: string): string {
           <section class="zuno-pref-card is-device-push">
             <div class="zuno-pref-card-head">
               <span class="zuno-pref-badge">WEB PUSH</span>
-              <h4 class="zuno-pref-title mn-text">ᠲᠥᠬᠥᠭᠡᠷᠦᠮᠵᠢ&#x202F;ᠶᠢᠨ ᠲᠦᠯᠬᠢᠯᠲᠡ</h4>
+              <h4 class="zuno-pref-title mn-text">ᠲᠥᠬᠥᠭᠡᠷᠦᠮᠵᠢ ᠶᠢᠨ ᠲᠦᠯᠬᠢᠯᠲᠡ</h4>
             </div>
 
             <div class="zuno-pref-switches">

@@ -101,7 +101,7 @@ onMounted(async () => {
   <div class="zuno-sheet-backdrop" @click.self="!sendingId && emit('close')">
     <section class="zuno-sheet-panel" role="dialog" aria-modal="true">
       <header class="zuno-sheet-title-col">
-        <h3 class="zuno-sheet-title mn-text">ᠵᠤᠷᠪᠤᠰ&#x202F;ᠲᠤ ᠬᠤᠪᠢᠶᠠᠬᠤ</h3>
+        <h3 class="zuno-sheet-title mn-text">ᠵᠤᠷᠪᠤᠰ ᠲᠤ ᠬᠤᠪᠢᠶᠠᠬᠤ</h3>
       </header>
 
       <div class="zuno-sheet-fields" data-mn-scroll-x>

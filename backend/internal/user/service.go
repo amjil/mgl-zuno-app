@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/unicode/norm"
 
 	"mgl-zuno-app/internal/storageclient"
 )
@@ -94,6 +95,29 @@ func NewService(db *pgxpool.Pool, storage storageclient.Client) *Service {
 	return &Service{db: db, storage: storage}
 }
 
+// NormalizeUsername normalizes handles consistently across registration, lookup,
+// search, and @mentions by stripping Mongolian FVS1-4/MVS and zero-width chars.
+func NormalizeUsername(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "@")
+	if s == "" {
+		return ""
+	}
+	s = norm.NFC.String(s)
+
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case 0x180B, 0x180C, 0x180D, 0x180E, 0x180F,
+			0x200B, 0x200C, 0x200D, 0xFEFF, 0x00AD:
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	return b.String()
+}
+
 func (s *Service) GetMe(ctx context.Context, userID uuid.UUID) (*Profile, error) {
 	return s.GetByID(ctx, &userID, userID)
 }
@@ -115,11 +139,15 @@ func (s *Service) ResolveUserID(ctx context.Context, identifier string) (uuid.UU
 		return id, nil
 	}
 
+	normID := NormalizeUsername(identifier)
+	if normID == "" {
+		return uuid.Nil, ErrNotFound
+	}
 	var id uuid.UUID
 	err := s.db.QueryRow(ctx, `
 		SELECT user_id FROM users
 		WHERE normalized_username = $1 AND status = 'active'
-	`, strings.ToLower(identifier)).Scan(&id)
+	`, normID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, ErrNotFound
 	}
@@ -175,7 +203,7 @@ func (s *Service) UpdateMe(ctx context.Context, userID uuid.UUID, in UpdateProfi
 	}
 
 	username := cur.Username
-	normUsername := strings.ToLower(cur.Username)
+	normUsername := NormalizeUsername(cur.Username)
 	if in.Username != nil {
 		cleaned, norm, err := ValidateUsername(*in.Username)
 		if err != nil {
@@ -310,7 +338,7 @@ func (s *Service) attachMediaURLs(p *Profile, viewerID *uuid.UUID) {
 // ValidateUsername checks handle length (3..32 runes), allowed characters
 // (letters/digits/_/- plus internal Mongolian FVS/MVS), and reserved routes.
 func ValidateUsername(raw string) (string, string, error) {
-	s := strings.TrimSpace(raw)
+	s := norm.NFC.String(strings.TrimSpace(raw))
 	runes := []rune(s)
 	n := len(runes)
 	if n < 3 || n > 32 {
@@ -336,11 +364,19 @@ func ValidateUsername(raw string) (string, string, error) {
 	if !hasAlnum {
 		return "", "", fmt.Errorf("%w: username must contain letters or digits", ErrInvalidInput)
 	}
-	norm := strings.ToLower(s)
-	if reservedUsernames[norm] {
+	normUser := NormalizeUsername(s)
+	normLen := utf8.RuneCountInString(normUser)
+	if normLen < 3 || normLen > 32 {
+		return "", "", fmt.Errorf("%w: username must be 3..32 characters", ErrInvalidInput)
+	}
+	if strings.HasPrefix(normUser, "_") || strings.HasSuffix(normUser, "_") ||
+		strings.HasPrefix(normUser, "-") || strings.HasSuffix(normUser, "-") {
+		return "", "", fmt.Errorf("%w: username cannot start or end with _ or -", ErrInvalidInput)
+	}
+	if reservedUsernames[normUser] {
 		return "", "", fmt.Errorf("%w: username is reserved", ErrInvalidInput)
 	}
-	return s, norm, nil
+	return s, normUser, nil
 }
 
 // ValidateWebsite permits empty string or valid http(s) URLs only.
@@ -385,8 +421,9 @@ type userSearchCursor struct {
 
 // Search searches active users by username or display_name using pg_trgm, excluding blocked pairs.
 func (s *Service) Search(ctx context.Context, viewerID *uuid.UUID, rawQuery string, limit int, rawCursor string) (*SearchResult, error) {
-	q := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawQuery), "@")))
-	if q == "" || utf8.RuneCountInString(q) > 64 {
+	rawClean := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawQuery), "@")))
+	normClean := NormalizeUsername(rawQuery)
+	if normClean == "" || utf8.RuneCountInString(rawClean) > 64 {
 		return nil, fmt.Errorf("%w: query must be 1..64 characters", ErrInvalidInput)
 	}
 	if limit <= 0 {
@@ -414,8 +451,15 @@ func (s *Service) Search(ctx context.Context, viewerID *uuid.UUID, rawQuery stri
 		viewerUUID = *viewerID
 	}
 
-	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
-	args := []any{escaped, viewerUUID}
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	escapedNorm := esc.Replace(normClean)
+	escapedRaw := esc.Replace(rawClean)
+
+	args := []any{escapedNorm, viewerUUID, escapedRaw}
+	arg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
 	var sb strings.Builder
 	sb.WriteString(`
 		SELECT u.user_id, u.username, u.display_name, u.bio, u.avatar_file_id,
@@ -427,6 +471,7 @@ func (s *Service) Search(ctx context.Context, viewerID *uuid.UUID, rawQuery stri
 		WHERE u.status = 'active'
 		  AND (
 		      u.normalized_username LIKE '%' || $1 || '%' ESCAPE '\'
+		      OR LOWER(u.display_name) LIKE '%' || $3 || '%' ESCAPE '\'
 		      OR LOWER(u.display_name) LIKE '%' || $1 || '%' ESCAPE '\'
 		  )
 		  AND (
@@ -438,15 +483,14 @@ func (s *Service) Search(ctx context.Context, viewerID *uuid.UUID, rawQuery stri
 		  )
 	`)
 	if cur != nil {
-		args = append(args, cur.FollowerCount, cur.UserID)
-		sb.WriteString(` AND (u.follower_count, u.user_id) < ($3, $4)`)
+		sb.WriteString(" AND (u.follower_count, u.user_id) < (")
+		sb.WriteString(arg(cur.FollowerCount))
+		sb.WriteString(", ")
+		sb.WriteString(arg(cur.UserID))
+		sb.WriteString(")")
 	}
-	args = append(args, limit+1)
-	if cur != nil {
-		sb.WriteString(` ORDER BY u.follower_count DESC, u.user_id DESC LIMIT $5`)
-	} else {
-		sb.WriteString(` ORDER BY u.follower_count DESC, u.user_id DESC LIMIT $3`)
-	}
+	sb.WriteString(" ORDER BY u.follower_count DESC, u.user_id DESC LIMIT ")
+	sb.WriteString(arg(limit + 1))
 
 	rows, err := s.db.Query(ctx, sb.String(), args...)
 	if err != nil {
