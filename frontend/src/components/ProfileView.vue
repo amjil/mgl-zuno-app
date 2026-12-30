@@ -279,11 +279,11 @@ function isMongolian(text: string): boolean {
         class="zuno-user-card"
         @click="emit('openProfile', u.username)"
       >
-        <div class="zuno-post-avatar">
-          <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
-          <AvatarInitial v-else :name="u.display_name || u.username" />
-        </div>
-        <div class="zuno-user-card__info">
+        <div class="zuno-user-card__head">
+          <div class="zuno-post-avatar">
+            <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
+            <AvatarInitial v-else :name="u.display_name || u.username" />
+          </div>
           <span
             class="zuno-post-author"
             :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'"
@@ -296,8 +296,15 @@ function isMongolian(text: string): boolean {
           >
             @{{ u.username }}
           </span>
-          <p v-if="u.bio" class="zuno-user-card__bio mn-text">{{ u.bio }}</p>
+          <span class="zuno-tag-count zuno-user-card__stat">{{ u.follower_count }}</span>
         </div>
+        <p
+          v-if="u.bio"
+          class="zuno-user-card__bio"
+          :class="isMongolian(u.bio) ? 'mn-text' : 'is-non-mongolian'"
+        >
+          {{ u.bio }}
+        </p>
       </article>
     </template>
 

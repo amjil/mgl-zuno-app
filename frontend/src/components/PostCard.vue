@@ -71,6 +71,23 @@ function formatRelativeTime(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+function formatCompactCount(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1_000) return String(Math.floor(n));
+  if (n < 10_000) {
+    const k = Math.floor(n / 100) / 10;
+    return Number.isInteger(k) ? `${k}K` : `${k.toFixed(1)}K`;
+  }
+  if (n < 1_000_000) return `${Math.floor(n / 1_000)}K`;
+  if (n < 10_000_000) {
+    const m = Math.floor(n / 100_000) / 10;
+    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`;
+  }
+  if (n < 1_000_000_000) return `${Math.floor(n / 1_000_000)}M`;
+  const b = Math.floor(n / 100_000_000) / 10;
+  return Number.isInteger(b) ? `${b}B` : `${b.toFixed(1)}B`;
+}
+
 function isMongolian(text: string): boolean {
   return /[\u1800-\u18AF]/.test(text);
 }
@@ -332,20 +349,22 @@ onBeforeUnmount(unbindMoreListeners);
       <button
         type="button"
         class="zuno-act-btn"
-        title="ᠬᠠᠷᠢᠭᠤᠯᠬᠤ (Reply)"
+        :title="post.reply_count > 0 ? `ᠬᠠᠷᠢᠭᠤᠯᠬᠤ (${post.reply_count})` : 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ (Reply)'"
         @click="emit('reply', post)"
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
-        <span v-if="post.reply_count > 0" class="zuno-act-count">{{ post.reply_count }}</span>
+        <span v-if="post.reply_count > 0" class="zuno-act-count">
+          {{ formatCompactCount(post.reply_count) }}
+        </span>
       </button>
 
       <button
         type="button"
         class="zuno-act-btn"
         :class="{ 'is-reposted': post.is_reposted }"
-        title="ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ (Repost)"
+        :title="post.repost_count > 0 ? `ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ (${post.repost_count})` : 'ᠳᠠᠮᠵᠢᠭᠤᠯᠬᠤ (Repost)'"
         @click="emit('toggleRepost', post)"
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -354,7 +373,9 @@ onBeforeUnmount(unbindMoreListeners);
           <polyline points="7 23 3 19 7 15" />
           <path d="M21 13v2a4 4 0 0 1-4 4H3" />
         </svg>
-        <span v-if="post.repost_count > 0" class="zuno-act-count">{{ post.repost_count }}</span>
+        <span v-if="post.repost_count > 0" class="zuno-act-count">
+          {{ formatCompactCount(post.repost_count) }}
+        </span>
       </button>
 
       <button
@@ -373,13 +394,15 @@ onBeforeUnmount(unbindMoreListeners);
         type="button"
         class="zuno-act-btn"
         :class="{ 'is-liked': post.is_liked }"
-        title="ᠲᠠᠭᠠᠯᠠᠬᠤ (Like)"
+        :title="post.like_count > 0 ? `ᠲᠠᠭᠠᠯᠠᠬᠤ (${post.like_count})` : 'ᠲᠠᠭᠠᠯᠠᠬᠤ (Like)'"
         @click="emit('toggleLike', post)"
       >
         <svg width="15" height="15" viewBox="0 0 24 24" :fill="post.is_liked ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
         </svg>
-        <span v-if="post.like_count > 0" class="zuno-act-count">{{ post.like_count }}</span>
+        <span v-if="post.like_count > 0" class="zuno-act-count">
+          {{ formatCompactCount(post.like_count) }}
+        </span>
       </button>
 
       <button

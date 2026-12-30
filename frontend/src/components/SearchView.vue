@@ -256,36 +256,38 @@ onBeforeUnmount(cancelPending);
     </div>
 
     <div class="zuno-search-input-box">
-      <VerticalTextInput
-        ref="queryInputRef"
-        v-model="query"
-        :autofocus="true"
-        placeholder="ᠬᠠᠢᠬᠤ ᠦᠭᠡ…"
-        @submit="submitSearch"
-      />
+      <div class="zuno-search-col">
+        <VerticalTextInput
+          ref="queryInputRef"
+          v-model="query"
+          :autofocus="true"
+          placeholder="ᠬᠠᠢᠬᠤ ᠦᠭᠡ…"
+          @submit="submitSearch"
+        />
 
-      <div class="zuno-search-actions">
-        <button
-          type="button"
-          class="zuno-vbtn primary mn-text"
-          :disabled="loading"
-          @mousedown.prevent
-          @click="submitSearch"
-        >
-          ᠬᠠᠢᠬᠤ
-        </button>
-        <button
-          v-if="tab === 'posts'"
-          type="button"
-          class="zuno-vbtn mn-text"
-          :class="{ 'is-active-opt': showAdvanced || hasPostFilters }"
-          @click="showAdvanced = !showAdvanced"
-        >
-          ᠰᠢᠭᠦᠭᠦᠷ
-        </button>
+        <div class="zuno-search-actions">
+          <button
+            type="button"
+            class="zuno-vbtn primary mn-text"
+            :disabled="loading"
+            @mousedown.prevent
+            @click="submitSearch"
+          >
+            ᠬᠠᠢᠬᠤ
+          </button>
+          <button
+            v-if="tab === 'posts'"
+            type="button"
+            class="zuno-vbtn mn-text"
+            :class="{ 'is-active-opt': showAdvanced || hasPostFilters }"
+            @click="showAdvanced = !showAdvanced"
+          >
+            ᠰᠢᠭᠦᠭᠦᠷ
+          </button>
+        </div>
       </div>
 
-      <template v-if="tab === 'posts' && showAdvanced">
+      <div v-if="tab === 'posts' && showAdvanced" class="zuno-search-col is-advanced">
         <VerticalTextInput
           ref="authorInputRef"
           v-model="filterAuthor"
@@ -318,7 +320,7 @@ onBeforeUnmount(cancelPending);
             30d
           </button>
         </div>
-      </template>
+      </div>
     </div>
   </section>
 
@@ -419,11 +421,11 @@ onBeforeUnmount(cancelPending);
       class="zuno-user-card"
       @click="emit('openProfile', u.username)"
     >
-      <div class="zuno-post-avatar">
-        <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
-        <AvatarInitial v-else :name="u.display_name || u.username" />
-      </div>
-      <div class="zuno-user-card__info">
+      <div class="zuno-user-card__head">
+        <div class="zuno-post-avatar">
+          <img v-if="u.avatar_url" :src="u.avatar_url" alt="" />
+          <AvatarInitial v-else :name="u.display_name || u.username" />
+        </div>
         <span
           class="zuno-post-author"
           :class="isMongolian(u.display_name || u.username) ? 'mn-text' : 'is-sideways'"
@@ -436,8 +438,15 @@ onBeforeUnmount(cancelPending);
         >
           @{{ u.username }}
         </span>
-        <p v-if="u.bio" class="zuno-user-card__bio mn-text">{{ u.bio }}</p>
+        <span class="zuno-tag-count zuno-user-card__stat">{{ u.follower_count }}</span>
       </div>
+      <p
+        v-if="u.bio"
+        class="zuno-user-card__bio"
+        :class="isMongolian(u.bio) ? 'mn-text' : 'is-non-mongolian'"
+      >
+        {{ u.bio }}
+      </p>
     </article>
   </template>
 

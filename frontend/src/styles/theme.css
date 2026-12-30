@@ -955,9 +955,11 @@ a:focus-visible {
 
 .zuno-act-btn {
   writing-mode: horizontal-tb;
+  width: 2.5rem;
+  min-width: 2.5rem;
   border: 0;
   border-radius: 0.6rem;
-  padding: 0.35rem 0.42rem;
+  padding: 0.35rem 0.12rem;
   background: transparent;
   color: var(--mn-muted);
   font-family: var(--mn-font-ui);
@@ -966,8 +968,10 @@ a:focus-visible {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 0.15rem;
   cursor: pointer;
+  box-sizing: border-box;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
@@ -1083,8 +1087,14 @@ a:focus-visible {
 }
 
 .zuno-act-count {
-  font-size: 11px;
+  max-width: 100%;
+  font-size: 10.5px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .zuno-replies-divider {
@@ -1301,31 +1311,55 @@ a:focus-visible {
 .zuno-user-card {
   flex: 0 0 auto;
   height: 100%;
-  max-width: 11rem;
-  padding: 0.8rem 0.7rem;
-  border-radius: 0.9rem;
+  max-width: 13rem;
+  padding: 0.85rem 0.7rem;
+  border-radius: 1rem;
   background: var(--mn-surface);
   border: 1px solid var(--mn-line);
+  box-shadow: var(--zuno-shadow-sm);
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  flex-direction: column; /* left -> right: 身份列 | [简介列] */
+  align-items: stretch;
   gap: 0.55rem;
   cursor: pointer;
   box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.zuno-user-card__info {
+.zuno-user-card:hover {
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.zuno-user-card__head {
+  flex: 0 0 auto;
+  height: 100%;
   display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
+  flex-direction: row; /* top -> bottom: 头像 | 显示名 | @handle | 粉丝数 */
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.zuno-user-card__stat {
+  margin-inline-start: auto;
 }
 
 .zuno-user-card__bio {
   margin: 0;
+  padding-top: calc(2.3rem + 0.45rem);
+  padding-left: 0.5rem;
+  border-left: 1px solid var(--mn-line);
   font-size: 14.5px;
+  line-height: 1.65;
   color: var(--mn-muted);
+  max-width: 7.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.zuno-user-card__bio.is-non-mongolian {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 13px;
 }
 
 /* Search View Controls */
@@ -1334,10 +1368,10 @@ a:focus-visible {
   height: 100%;
   width: auto;
   display: flex;
-  flex-direction: column; /* left -> right */
+  flex-direction: column; /* left -> right: 分类标签列 | 搜索输入列 */
   align-items: stretch;
-  gap: 0.65rem;
-  padding: 0.75rem 0.65rem;
+  gap: 0.5rem;
+  padding: 0.7rem 0.55rem;
   border-radius: 1rem;
   background: var(--mn-surface);
   border: 1px solid var(--mn-line-strong);
@@ -1350,18 +1384,50 @@ a:focus-visible {
   min-width: auto;
   height: 100%;
   display: flex;
-  flex-direction: column; /* left -> right */
+  flex-direction: column; /* left -> right: 主搜索列 | [高级筛选列] */
   align-items: stretch;
-  gap: 0.55rem;
+  gap: 0.5rem;
+}
+
+.zuno-search-col {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row; /* top -> bottom: 输入框 | 操作按钮 */
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.zuno-search-col .zuno-vfield-wrap {
+  height: auto;
+  flex: 0 1 15rem;
+  min-height: 7.5rem;
+  max-height: 17rem;
+}
+
+.zuno-search-col.is-advanced .zuno-vfield-wrap {
+  flex: 0 1 10.5rem;
+  min-height: 6rem;
+  max-height: 12rem;
 }
 
 .zuno-search-actions {
   flex: 0 0 auto;
-  height: 100%;
+  height: auto;
   display: flex;
   flex-direction: row; /* top -> bottom */
-  align-items: flex-start;
-  gap: 0.45rem;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.zuno-search-actions .zuno-vbtn {
+  align-self: center;
+  width: 2.85rem;
+  padding: 0.65rem 0.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
 }
 
 /* ==========================================================================
@@ -3645,10 +3711,11 @@ mgl-candidates[variant="bar"] {
     padding-inline-start: calc(3.35rem + var(--mn-safe-top, 0px));
   }
 
-  /* 底部留出菜单按钮高度，避免压住最左侧筛选栏或主页操作按钮 */
+  /* 底部留出菜单按钮高度，避免压住最左侧筛选栏、搜索面板或主页操作按钮 */
   .zuno-dm-filter-rail,
   .zuno-explore-sort,
-  .zuno-profile-card {
+  .zuno-profile-card,
+  .zuno-search-panel {
     padding-inline-end: calc(3.75rem + var(--mn-safe-bottom, 0px));
   }
 }
