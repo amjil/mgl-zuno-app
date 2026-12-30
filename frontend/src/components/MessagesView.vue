@@ -169,11 +169,17 @@ let lastMsgLen = 0;
 
 const chatConversations = computed(() => {
   const list = msgApi.value?.conversations.value ?? [];
-  return list.filter((c: Conversation) => {
-    if (c.conversation_type !== 'direct' && c.conversation_type !== 'group') return false;
-    if (convFilter.value === 'all') return true;
-    return c.conversation_type === convFilter.value;
-  });
+  return list
+    .filter((c: Conversation) => {
+      if (c.conversation_type !== 'direct' && c.conversation_type !== 'group') return false;
+      if (convFilter.value === 'all') return true;
+      return c.conversation_type === convFilter.value;
+    })
+    .sort((a, b) => {
+      const ta = a.last_message?.created_at || a.updated_at || '';
+      const tb = b.last_message?.created_at || b.updated_at || '';
+      return tb.localeCompare(ta);
+    });
 });
 
 const activeConv = computed<Conversation | null>(
@@ -420,17 +426,36 @@ function formatConvTime(iso?: string): string {
 function conversationPreview(conv: Conversation): string {
   const list = msgApi.value?.messagesByConv[conv.conversation_id];
   const last = list && list.length > 0 ? list[list.length - 1] : null;
-  if (!last) return '';
-  if (last.deleted_at) return '〈 ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ 〉';
-  const voices = voiceAttachmentsOf(last);
-  if (voices.length > 0) {
-    const meta = voiceMetaOf(last, voices[0]);
-    return meta.durationMs > 0 ? `🎙 ${formatVoiceDuration(meta.durationMs)}` : '🎙';
+  if (last) {
+    if (last.deleted_at) return '〈 ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ 〉';
+    const voices = voiceAttachmentsOf(last);
+    if (voices.length > 0) {
+      const meta = voiceMetaOf(last, voices[0]);
+      return meta.durationMs > 0 ? `🎙 ${formatVoiceDuration(meta.durationMs)}` : '🎙';
+    }
+    const shared = parseSharedPost(last);
+    if (shared) return `↗ ${shared.excerpt || shared.author}`;
+    const text = String(last.content?.text || '').replace(/[\r\n\t]+/g, ' ').trim();
+    return text ? Array.from(text).slice(0, 32).join('') : '';
   }
-  const shared = parseSharedPost(last);
-  if (shared) return `↗ ${shared.excerpt || shared.author}`;
-  const text = String(last.content?.text || '').replace(/\s+/g, ' ').trim();
-  return text ? Array.from(text).slice(0, 32).join('') : '';
+
+  const lm = conv.last_message;
+  if (!lm) return '';
+  if (lm.deleted_at) return '〈 ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ 〉';
+  if (lm.is_voice) {
+    return lm.voice_duration_ms && lm.voice_duration_ms > 0
+      ? `🎙 ${formatVoiceDuration(lm.voice_duration_ms)}`
+      : '🎙';
+  }
+  if (lm.message_type === 'shared_post') {
+    return lm.preview ? `↗ ${Array.from(lm.preview).slice(0, 32).join('')}` : '↗';
+  }
+  if (lm.preview) {
+    return Array.from(lm.preview).slice(0, 32).join('');
+  }
+  if (lm.message_type === 'image') return '🖼';
+  if (lm.message_type === 'file') return '📎';
+  return '';
 }
 
 async function selectConversation(convId: string, openOnMobile = true): Promise<void> {
@@ -930,8 +955,11 @@ onMounted(async () => {
               >
                 {{ unreadByConv[conv.conversation_id] > 99 ? '99+' : unreadByConv[conv.conversation_id] }}
               </span>
-              <time class="zuno-dm-item-time" :datetime="conv.updated_at">
-                {{ formatConvTime(conv.updated_at) }}
+              <time
+                class="zuno-dm-item-time"
+                :datetime="conv.last_message?.created_at || conv.updated_at"
+              >
+                {{ formatConvTime(conv.last_message?.created_at || conv.updated_at) }}
               </time>
             </div>
           </div>

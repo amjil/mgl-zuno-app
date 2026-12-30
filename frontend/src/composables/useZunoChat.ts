@@ -126,6 +126,7 @@ export function useZunoChat(options: {
       explicitMessageId ||
       (latestSent ? latestSent.message_id : '') ||
       conv?.last_message_id ||
+      conv?.last_message?.message_id ||
       '';
     if (nextId) {
       lastReadIdByConv[convId] = nextId;
@@ -141,7 +142,8 @@ export function useZunoChat(options: {
 
     const explicitMs = explicitCreatedAt ? Date.parse(explicitCreatedAt) : 0;
     const latestMs = latest?.created_at ? Date.parse(latest.created_at) : 0;
-    const convMs = conv?.last_message_at ? Date.parse(conv.last_message_at) : 0;
+    const convTsRaw = conv?.last_message_at || conv?.last_message?.created_at;
+    const convMs = convTsRaw ? Date.parse(convTsRaw) : 0;
     lastReadTsByConv[convId] = Math.max(
       Date.now(),
       lastReadTsByConv[convId] ?? 0,
@@ -387,13 +389,14 @@ export function useZunoChat(options: {
       if (conv) {
         const lastReadId = lastReadIdByConv[convId];
         const lastReadTs = lastReadTsByConv[convId] ?? baselineTs.value;
-        const lastMsgMs = conv.last_message_at ? Date.parse(conv.last_message_at) : NaN;
+        const lastMsgAt = conv.last_message_at || conv.last_message?.created_at;
+        const lastMsgId = conv.last_message_id || conv.last_message?.message_id;
+        const lastSenderId = conv.last_sender_id || conv.last_message?.sender_id;
+        const lastMsgMs = lastMsgAt ? Date.parse(lastMsgAt) : NaN;
         const hasNewerMeta =
           (!Number.isNaN(lastMsgMs) && lastMsgMs > lastReadTs) ||
-          (Boolean(conv.last_message_id) &&
-            Boolean(lastReadId) &&
-            conv.last_message_id !== lastReadId);
-        if (hasNewerMeta && conv.last_sender_id !== activeUid) {
+          (Boolean(lastMsgId) && Boolean(lastReadId) && lastMsgId !== lastReadId);
+        if (hasNewerMeta && lastSenderId !== activeUid && !conv.last_message?.deleted_at) {
           fromConvMeta =
             typeof conv.unread_count === 'number' && conv.unread_count > 0
               ? conv.unread_count
@@ -404,7 +407,11 @@ export function useZunoChat(options: {
           lastReadSeqByConv[convId] ?? 0,
           conv.last_read_sequence ?? 0,
         );
-        fromSeq = Math.max(0, (conv.last_sequence ?? 0) - readSeq);
+        const latestIsMine =
+          Boolean(conv.last_message) &&
+          conv.last_message!.sender_id === activeUid &&
+          conv.last_message!.sequence >= (conv.last_sequence ?? 0);
+        fromSeq = latestIsMine ? 0 : Math.max(0, (conv.last_sequence ?? 0) - readSeq);
       }
 
       const live = liveUnreadByConv[convId] ?? 0;
