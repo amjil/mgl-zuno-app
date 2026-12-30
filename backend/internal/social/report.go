@@ -256,16 +256,18 @@ func (s *Service) ResolveReport(ctx context.Context, reportID uuid.UUID, in Reso
 
 		if targetPostID != uuid.Nil {
 			var (
-				authorID uuid.UUID
-				replyTo  *uuid.UUID
-				quoteTo  *uuid.UUID
+				authorID  uuid.UUID
+				replyTo   *uuid.UUID
+				rootPost  *uuid.UUID
+				rootReply *uuid.UUID
+				quoteTo   *uuid.UUID
 			)
 			err := tx.QueryRow(ctx, `
 				UPDATE posts
 				SET deleted_at = NOW(), search_text = '', updated_at = NOW()
 				WHERE post_id = $1 AND deleted_at IS NULL
-				RETURNING author_id, reply_to_post_id, quote_post_id
-			`, targetPostID).Scan(&authorID, &replyTo, &quoteTo)
+				RETURNING author_id, reply_to_post_id, root_post_id, root_reply_id, quote_post_id
+			`, targetPostID).Scan(&authorID, &replyTo, &rootPost, &rootReply, &quoteTo)
 			if err == nil {
 				if _, err := tx.Exec(ctx, `
 					UPDATE users SET post_count = GREATEST(post_count - 1, 0), updated_at = NOW()
@@ -274,10 +276,27 @@ func (s *Service) ResolveReport(ctx context.Context, reportID uuid.UUID, in Reso
 					return nil, err
 				}
 				if replyTo != nil {
+					idSet := map[uuid.UUID]struct{}{}
+					if rootReply != nil && *rootReply != uuid.Nil {
+						idSet[*rootReply] = struct{}{}
+					}
+					if rootPost != nil && *rootPost != uuid.Nil {
+						idSet[*rootPost] = struct{}{}
+					}
+					if len(idSet) == 0 {
+						idSet[*replyTo] = struct{}{}
+					}
+					parentIDs := make([]uuid.UUID, 0, len(idSet))
+					for pid := range idSet {
+						parentIDs = append(parentIDs, pid)
+					}
 					if _, err := tx.Exec(ctx, `
-						UPDATE posts SET reply_count = GREATEST(reply_count - 1, 0), updated_at = NOW()
-						WHERE post_id = $1
-					`, *replyTo); err != nil {
+						UPDATE posts
+						SET reply_count = GREATEST(reply_count - 1, 0), updated_at = NOW()
+						WHERE post_id IN (
+							SELECT post_id FROM posts WHERE post_id = ANY($1) ORDER BY post_id FOR UPDATE
+						)
+					`, parentIDs); err != nil {
 						return nil, err
 					}
 				}

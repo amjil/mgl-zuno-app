@@ -1118,6 +1118,132 @@ a:focus-visible {
   color: var(--mn-muted);
 }
 
+.zuno-thread-parent-bar {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0.85rem 0.5rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--mn-line-strong);
+  background: var(--zuno-spine-bg);
+  color: var(--mn-accent-deep);
+  font-size: 14.5px;
+  font-weight: 600;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.zuno-thread-parent-bar:hover {
+  background: #dbeafe;
+}
+
+.zuno-post-card.is-reply-item,
+.zuno-post-card.is-subreply {
+  cursor: default;
+}
+
+.zuno-reply-target-tag {
+  border: 0;
+  padding: 0.22rem 0.35rem;
+  border-radius: 0.45rem;
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--mn-accent-deep);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.28rem;
+  cursor: pointer;
+}
+
+.zuno-subreply-toggle {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin-top: 0.35rem;
+  padding: 0.65rem 0.42rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  background: #eff6ff;
+  color: var(--mn-accent-deep);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.zuno-subreply-toggle:hover {
+  background: #dbeafe;
+}
+
+.zuno-subreply-toggle__ico {
+  writing-mode: horizontal-tb;
+  font-size: 13px;
+}
+
+.zuno-subreply-group {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0.45rem 0.55rem 0.45rem 0.65rem;
+  border-left: 2.5px solid rgba(37, 99, 235, 0.38);
+  border-radius: 0.9rem;
+  background: rgba(37, 99, 235, 0.035);
+  display: flex;
+  flex-direction: column; /* vertical-lr 中自左向右排列子回复 */
+  align-items: stretch;
+  gap: 0.55rem;
+  box-sizing: border-box;
+}
+
+.zuno-post-card.is-subreply {
+  --zuno-post-avatar-size: 1.9rem;
+  max-width: 21rem;
+  padding: 0.72rem 0.65rem;
+  background: var(--zuno-spine-bg);
+  box-shadow: none;
+}
+
+.zuno-subreply-loading {
+  padding: 0.8rem 0.45rem;
+  color: var(--mn-muted);
+  font-size: 14.5px;
+}
+
+.zuno-subreply-controls {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+[data-theme="dark"] .zuno-thread-parent-bar:hover,
+[data-theme="dark"] .zuno-subreply-toggle {
+  background: rgba(96, 165, 250, 0.14);
+  border-color: rgba(96, 165, 250, 0.32);
+}
+
+[data-theme="dark"] .zuno-subreply-toggle:hover {
+  background: rgba(96, 165, 250, 0.24);
+}
+
+[data-theme="dark"] .zuno-reply-target-tag {
+  background: rgba(96, 165, 250, 0.16);
+}
+
+[data-theme="dark"] .zuno-subreply-group {
+  background: rgba(96, 165, 250, 0.05);
+  border-left-color: rgba(96, 165, 250, 0.45);
+}
+
 /* ==========================================================================
    4. Profile View & Search View
    ========================================================================== */

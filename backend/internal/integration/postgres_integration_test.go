@@ -228,7 +228,7 @@ func (e *testEnv) cleanup() {
 	_, _ = e.pool.Exec(ctx, `DELETE FROM post_mentions WHERE mentioned_user_id = ANY($1)`, uids)
 	_, _ = e.pool.Exec(ctx, `DELETE FROM post_media WHERE owner_id = ANY($1)`, uids)
 
-	_, _ = e.pool.Exec(ctx, `UPDATE posts SET reply_to_post_id = NULL, quote_post_id = NULL WHERE author_id = ANY($1)`, uids)
+	_, _ = e.pool.Exec(ctx, `UPDATE posts SET reply_to_post_id = NULL, root_post_id = NULL, root_reply_id = NULL, quote_post_id = NULL WHERE author_id = ANY($1)`, uids)
 	_, _ = e.pool.Exec(ctx, `DELETE FROM posts WHERE author_id = ANY($1)`, uids)
 
 	if len(tags) > 0 {

@@ -65,25 +65,28 @@ type QuotedPost struct {
 }
 
 type Post struct {
-	PostID           uuid.UUID     `json:"post_id"`
-	AuthorID         uuid.UUID     `json:"author_id"`
-	Author           AuthorSummary `json:"author"`
-	Content          string        `json:"content"`
-	Visibility       string        `json:"visibility"`
-	ReplyToPostID    *uuid.UUID    `json:"reply_to_post_id,omitempty"`
-	QuotePostID      *uuid.UUID    `json:"quote_post_id,omitempty"`
-	QuotePost        *QuotedPost   `json:"quote_post,omitempty"`
-	QuoteUnavailable bool          `json:"quote_unavailable,omitempty"`
-	ExternalRef      *ExternalRef  `json:"external_ref,omitempty"`
-	Media            []MediaItem   `json:"media"`
-	ReplyCount       int64         `json:"reply_count"`
-	LikeCount        int64         `json:"like_count"`
-	RepostCount      int64         `json:"repost_count"`
-	IsLiked          bool          `json:"is_liked"`
-	IsReposted       bool          `json:"is_reposted"`
-	IsBookmarked     bool          `json:"is_bookmarked"`
-	CreatedAt        time.Time     `json:"created_at"`
-	UpdatedAt        time.Time     `json:"updated_at"`
+	PostID           uuid.UUID      `json:"post_id"`
+	AuthorID         uuid.UUID      `json:"author_id"`
+	Author           AuthorSummary  `json:"author"`
+	Content          string         `json:"content"`
+	Visibility       string         `json:"visibility"`
+	ReplyToPostID    *uuid.UUID     `json:"reply_to_post_id,omitempty"`
+	RootPostID       *uuid.UUID     `json:"root_post_id,omitempty"`
+	RootReplyID      *uuid.UUID     `json:"root_reply_id,omitempty"`
+	ReplyToAuthor    *AuthorSummary `json:"reply_to_author,omitempty"`
+	QuotePostID      *uuid.UUID     `json:"quote_post_id,omitempty"`
+	QuotePost        *QuotedPost    `json:"quote_post,omitempty"`
+	QuoteUnavailable bool           `json:"quote_unavailable,omitempty"`
+	ExternalRef      *ExternalRef   `json:"external_ref,omitempty"`
+	Media            []MediaItem    `json:"media"`
+	ReplyCount       int64          `json:"reply_count"`
+	LikeCount        int64          `json:"like_count"`
+	RepostCount      int64          `json:"repost_count"`
+	IsLiked          bool           `json:"is_liked"`
+	IsReposted       bool           `json:"is_reposted"`
+	IsBookmarked     bool           `json:"is_bookmarked"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
 }
 
 type MediaInput struct {
@@ -221,9 +224,50 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	}
 
 	// Validate reply target exists, is visible to author, and is not blocked.
+	var (
+		rootPostID  *uuid.UUID
+		rootReplyID *uuid.UUID
+	)
 	if in.ReplyToPostID != nil {
 		if err := s.ensurePostInteractableTx(ctx, tx, authorID, *in.ReplyToPostID); err != nil {
 			return nil, false, err
+		}
+		var (
+			parentReplyTo   *uuid.UUID
+			parentRootPost  *uuid.UUID
+			parentRootReply *uuid.UUID
+		)
+		if err := tx.QueryRow(ctx, `
+			SELECT reply_to_post_id, root_post_id, root_reply_id
+			FROM posts
+			WHERE post_id = $1 AND deleted_at IS NULL
+		`, *in.ReplyToPostID).Scan(&parentReplyTo, &parentRootPost, &parentRootReply); err != nil {
+			return nil, false, err
+		}
+		switch {
+		case parentReplyTo == nil:
+			// 回复顶层主帖 -> 一级评论
+			rp := *in.ReplyToPostID
+			rootPostID = &rp
+		case parentRootReply == nil:
+			// 回复一级评论 -> 二级楼中楼，归属该一级评论
+			if parentRootPost != nil {
+				rp := *parentRootPost
+				rootPostID = &rp
+			} else {
+				rp := *parentReplyTo
+				rootPostID = &rp
+			}
+			rr := *in.ReplyToPostID
+			rootReplyID = &rr
+		default:
+			// 回复二级及更深评论 -> 扁平归拢至同一一级评论
+			if parentRootPost != nil {
+				rp := *parentRootPost
+				rootPostID = &rp
+			}
+			rr := *parentRootReply
+			rootReplyID = &rr
 		}
 	}
 	if in.QuotePostID != nil {
@@ -246,10 +290,10 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	_, err = tx.Exec(ctx, `
 		INSERT INTO posts (
 			post_id, author_id, client_post_id, content, search_text,
-			visibility, reply_to_post_id, quote_post_id, external_ref
+			visibility, reply_to_post_id, root_post_id, root_reply_id, quote_post_id, external_ref
 		)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9::jsonb)
-	`, postID, authorID, clientPostID, content, searchText, vis, in.ReplyToPostID, in.QuotePostID, extJSON)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+	`, postID, authorID, clientPostID, content, searchText, vis, in.ReplyToPostID, rootPostID, rootReplyID, in.QuotePostID, extJSON)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if clientPostID != "" && errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -287,10 +331,7 @@ func (s *Service) Create(ctx context.Context, authorID uuid.UUID, in CreateInput
 	}
 
 	if in.ReplyToPostID != nil {
-		if _, err := tx.Exec(ctx, `
-			UPDATE posts SET reply_count = reply_count + 1, updated_at = NOW()
-			WHERE post_id = $1 AND deleted_at IS NULL
-		`, *in.ReplyToPostID); err != nil {
+		if err := adjustReplyCountsTx(ctx, tx, in.ReplyToPostID, rootPostID, rootReplyID, 1); err != nil {
 			return nil, false, err
 		}
 	}
@@ -475,16 +516,18 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 	defer tx.Rollback(ctx)
 
 	var (
-		ownerID uuid.UUID
-		replyTo *uuid.UUID
-		quoteTo *uuid.UUID
+		ownerID   uuid.UUID
+		replyTo   *uuid.UUID
+		rootPost  *uuid.UUID
+		rootReply *uuid.UUID
+		quoteTo   *uuid.UUID
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT author_id, reply_to_post_id, quote_post_id
+		SELECT author_id, reply_to_post_id, root_post_id, root_reply_id, quote_post_id
 		FROM posts
 		WHERE post_id = $1 AND deleted_at IS NULL
 		FOR UPDATE
-	`, postID).Scan(&ownerID, &replyTo, &quoteTo)
+	`, postID).Scan(&ownerID, &replyTo, &rootPost, &rootReply, &quoteTo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -519,11 +562,7 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 	}
 
 	if replyTo != nil {
-		if _, err := tx.Exec(ctx, `
-			UPDATE posts
-			SET reply_count = GREATEST(reply_count - 1, 0), updated_at = NOW()
-			WHERE post_id = $1
-		`, *replyTo); err != nil {
+		if err := adjustReplyCountsTx(ctx, tx, replyTo, rootPost, rootReply, -1); err != nil {
 			return err
 		}
 	}
@@ -553,6 +592,34 @@ func (s *Service) Delete(ctx context.Context, authorID, postID uuid.UUID) error 
 		s.pub.Notify()
 	}
 	return nil
+}
+
+func adjustReplyCountsTx(ctx context.Context, tx pgx.Tx, replyTo, rootPost, rootReply *uuid.UUID, delta int64) error {
+	if replyTo == nil || *replyTo == uuid.Nil {
+		return nil
+	}
+	idSet := make(map[uuid.UUID]struct{}, 2)
+	if rootReply != nil && *rootReply != uuid.Nil {
+		idSet[*rootReply] = struct{}{}
+	}
+	if rootPost != nil && *rootPost != uuid.Nil {
+		idSet[*rootPost] = struct{}{}
+	}
+	if len(idSet) == 0 {
+		idSet[*replyTo] = struct{}{}
+	}
+	ids := make([]uuid.UUID, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE posts
+		SET reply_count = GREATEST(reply_count + $2, 0), updated_at = NOW()
+		WHERE post_id IN (
+			SELECT post_id FROM posts WHERE post_id = ANY($1) ORDER BY post_id FOR UPDATE
+		)
+	`, ids, delta)
+	return err
 }
 
 // Like records an idempotent like and increments like_count atomically.
@@ -652,8 +719,8 @@ func (s *Service) Unlike(ctx context.Context, userID, postID uuid.UUID) (int64, 
 
 // ListReplies returns ascending chronological replies for postID.
 func (s *Service) ListReplies(ctx context.Context, viewerID *uuid.UUID, postID uuid.UUID, limit int, rawCursor string) (*PageResult, error) {
-	// Ensure caller can view parent post first.
-	if _, err := s.Get(ctx, viewerID, postID); err != nil {
+	target, err := s.Get(ctx, viewerID, postID)
+	if err != nil {
 		return nil, err
 	}
 	limit = clampLimit(limit)
@@ -667,6 +734,12 @@ func (s *Service) ListReplies(ctx context.Context, viewerID *uuid.UUID, postID u
 		viewerUUID = *viewerID
 	}
 
+	// 一级评论返回其下全部扁平化的二级/更深回复；主帖返回直属一级评论
+	whereParent := "p.reply_to_post_id = $1"
+	if target.ReplyToPostID != nil && target.RootReplyID == nil {
+		whereParent = "p.root_reply_id = $1"
+	}
+
 	args := []any{postID, viewerUUID}
 	var sb strings.Builder
 	sb.WriteString(`
@@ -674,7 +747,9 @@ func (s *Service) ListReplies(ctx context.Context, viewerID *uuid.UUID, postID u
 		       p.reply_count, p.like_count, p.repost_count, p.created_at, p.updated_at
 		FROM posts p
 		JOIN users u ON u.user_id = p.author_id
-		WHERE p.reply_to_post_id = $1
+		WHERE `)
+	sb.WriteString(whereParent)
+	sb.WriteString(`
 		  AND p.deleted_at IS NULL
 		  AND u.status = 'active'
 		  AND (
@@ -1068,6 +1143,71 @@ func (s *Service) hydratePosts(ctx context.Context, viewerID *uuid.UUID, posts [
 	}
 	if err := s.hydrateQuotePosts(ctx, viewerID, posts); err != nil {
 		return err
+	}
+	if err := s.hydrateReplyMeta(ctx, viewerID, posts); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) hydrateReplyMeta(ctx context.Context, viewerID *uuid.UUID, posts []Post) error {
+	replyIDs := make([]uuid.UUID, 0)
+	for i := range posts {
+		if posts[i].ReplyToPostID != nil && *posts[i].ReplyToPostID != uuid.Nil {
+			replyIDs = append(replyIDs, posts[i].PostID)
+		}
+	}
+	if len(replyIDs) == 0 {
+		return nil
+	}
+
+	type replyMeta struct {
+		rootPostID    *uuid.UUID
+		rootReplyID   *uuid.UUID
+		replyToAuthor AuthorSummary
+	}
+	byID := make(map[uuid.UUID]replyMeta, len(replyIDs))
+
+	rows, err := s.db.Query(ctx, `
+		SELECT p.post_id, p.root_post_id, p.root_reply_id,
+		       pu.user_id, pu.username, pu.display_name, pu.avatar_file_id
+		FROM posts p
+		JOIN posts parent ON parent.post_id = p.reply_to_post_id
+		JOIN users pu ON pu.user_id = parent.author_id
+		WHERE p.post_id = ANY($1)
+	`, replyIDs)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var (
+			pid uuid.UUID
+			m   replyMeta
+		)
+		if scanErr := rows.Scan(
+			&pid, &m.rootPostID, &m.rootReplyID,
+			&m.replyToAuthor.UserID, &m.replyToAuthor.Username, &m.replyToAuthor.DisplayName, &m.replyToAuthor.AvatarFileID,
+		); scanErr != nil {
+			rows.Close()
+			return scanErr
+		}
+		if s.storage != nil && m.replyToAuthor.AvatarFileID != nil {
+			m.replyToAuthor.AvatarURL = s.storage.BuildImageURL(*m.replyToAuthor.AvatarFileID, "thumbnail", viewerID, false)
+		}
+		byID[pid] = m
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for i := range posts {
+		if m, ok := byID[posts[i].PostID]; ok {
+			posts[i].RootPostID = m.rootPostID
+			posts[i].RootReplyID = m.rootReplyID
+			authorCopy := m.replyToAuthor
+			posts[i].ReplyToAuthor = &authorCopy
+		}
 	}
 	return nil
 }

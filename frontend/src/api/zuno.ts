@@ -59,6 +59,9 @@ export interface PostItem {
   content: string;
   visibility: PostVisibility;
   reply_to_post_id?: string;
+  root_post_id?: string;
+  root_reply_id?: string;
+  reply_to_author?: AuthorSummary;
   quote_post_id?: string;
   quote_post?: QuotedPost;
   quote_unavailable?: boolean;

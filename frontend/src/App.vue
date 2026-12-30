@@ -67,6 +67,17 @@ const detailHasMore = ref(false);
 const detailLoading = ref(false);
 const detailLoadingMore = ref(false);
 
+interface SubRepliesState {
+  items: PostItem[];
+  cursor: string;
+  hasMore: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  expanded: boolean;
+}
+
+const subRepliesByParent = ref<Record<string, SubRepliesState>>({});
+
 // Profile state
 const profileIdentifier = ref('');
 const profileData = ref<UserProfile | null>(null);
@@ -450,6 +461,7 @@ async function openPostDetail(postOrId: PostItem | string, pushUrl = true): Prom
   detailReplies.value = [];
   detailCursor.value = '';
   detailHasMore.value = false;
+  subRepliesByParent.value = {};
 
   try {
     const [freshPost, repliesRes] = await Promise.all([
@@ -466,6 +478,71 @@ async function openPostDetail(postOrId: PostItem | string, pushUrl = true): Prom
     showError(err);
   } finally {
     if (seq === viewSeq) detailLoading.value = false;
+  }
+}
+
+function ensureSubState(parentId: string): SubRepliesState {
+  if (!subRepliesByParent.value[parentId]) {
+    subRepliesByParent.value = {
+      ...subRepliesByParent.value,
+      [parentId]: {
+        items: [],
+        cursor: '',
+        hasMore: false,
+        loading: false,
+        loadingMore: false,
+        expanded: false,
+      },
+    };
+  }
+  return subRepliesByParent.value[parentId];
+}
+
+async function toggleSubReplies(parent: PostItem): Promise<void> {
+  const st = ensureSubState(parent.post_id);
+  if (st.expanded) {
+    st.expanded = false;
+    return;
+  }
+  st.expanded = true;
+  if (st.loading) return;
+  // 首次展开或仅有本地刚插入的部分数据（少于真实 reply_count）时拉取服务端完整列表
+  if (st.items.length === 0 || (st.items.length < parent.reply_count && !st.cursor)) {
+    const seq = viewSeq;
+    st.loading = true;
+    try {
+      const res = await api.listReplies(parent.post_id, '', 20);
+      if (seq !== viewSeq) return;
+      st.items = res.items;
+      st.cursor = res.nextCursor;
+      st.hasMore = res.hasMore;
+    } catch (err) {
+      if (seq !== viewSeq) return;
+      st.expanded = false;
+      showError(err);
+    } finally {
+      if (seq === viewSeq) st.loading = false;
+    }
+  }
+}
+
+async function loadMoreSubReplies(parentId: string): Promise<void> {
+  const st = subRepliesByParent.value[parentId];
+  if (!st || !st.hasMore || st.loadingMore) return;
+  const seq = viewSeq;
+  st.loadingMore = true;
+  try {
+    const res = await api.listReplies(parentId, st.cursor, 20);
+    if (seq !== viewSeq) return;
+    const seen = new Set(st.items.map((p) => p.post_id));
+    st.items = [...st.items, ...res.items.filter((p) => !seen.has(p.post_id))];
+    st.cursor = res.nextCursor;
+    st.hasMore = res.hasMore;
+  } catch (err) {
+    if (seq !== viewSeq) return;
+    showError(err);
+  } finally {
+    if (seq === viewSeq) st.loadingMore = false;
   }
 }
 
@@ -805,6 +882,11 @@ function syncPostAcrossLists(postId: string, updater: (p: PostItem) => PostItem)
   }
   searchViewRef.value?.patchPost(postId, updater);
   bookmarksItems.value = bookmarksItems.value.map((p) => (p.post_id === postId ? updater(p) : p));
+  for (const st of Object.values(subRepliesByParent.value)) {
+    if (st.items.some((p) => p.post_id === postId)) {
+      st.items = st.items.map((p) => (p.post_id === postId ? updater(p) : p));
+    }
+  }
 }
 
 async function handleSubmitPost(payload: {
@@ -834,11 +916,46 @@ async function handleSubmitPost(payload: {
       media: payload.media,
       idempotencyKey: payload.idempotencyKey,
     });
-    syncPostAcrossLists(payload.replyToPostId, (p) => ({
+    const rootPostId = reply.root_post_id || payload.replyToPostId;
+    const rootReplyId = reply.root_reply_id || '';
+
+    // 同步递增顶层主帖总评论数
+    syncPostAcrossLists(rootPostId, (p) => ({
       ...p,
       reply_count: p.reply_count + 1,
     }));
-    if (detailPost.value?.post_id === payload.replyToPostId) {
+    // 若是二级及更深回复，同步递增所属一级评论的楼中楼计数
+    if (rootReplyId && rootReplyId !== rootPostId) {
+      syncPostAcrossLists(rootReplyId, (p) => ({
+        ...p,
+        reply_count: p.reply_count + 1,
+      }));
+    }
+
+    if (detailPost.value?.post_id === payload.replyToPostId && !rootReplyId) {
+      detailReplies.value = [...detailReplies.value, reply];
+    } else if (rootReplyId && detailReplies.value.some((r) => r.post_id === rootReplyId)) {
+      const st = ensureSubState(rootReplyId);
+      const wasEmpty = st.items.length === 0 && !st.expanded;
+      st.expanded = true;
+      if (!st.items.some((p) => p.post_id === reply.post_id)) {
+        st.items = [...st.items, reply];
+      }
+      // 若之前未展开过且原本还有更早的楼中楼，顺带静默拉齐历史顺序
+      const parentItem = detailReplies.value.find((r) => r.post_id === rootReplyId);
+      if (wasEmpty && parentItem && parentItem.reply_count > 1) {
+        const seq = viewSeq;
+        void api.listReplies(rootReplyId, '', 20).then((res) => {
+          if (seq !== viewSeq) return;
+          const merged = res.items.some((p) => p.post_id === reply.post_id)
+            ? res.items
+            : [...res.items, reply];
+          st.items = merged;
+          st.cursor = res.nextCursor;
+          st.hasMore = res.hasMore;
+        }).catch(() => {});
+      }
+    } else if (detailPost.value?.post_id === rootReplyId) {
       detailReplies.value = [...detailReplies.value, reply];
     }
     showToast('Reply published');
@@ -969,8 +1086,15 @@ async function confirmDeletePost(): Promise<void> {
     detailReplies.value = detailReplies.value.filter((p) => p.post_id !== target.post_id);
     searchViewRef.value?.removePost(target.post_id);
     bookmarksItems.value = bookmarksItems.value.filter((p) => p.post_id !== target.post_id);
-    if (target.reply_to_post_id) {
-      syncPostAcrossLists(target.reply_to_post_id, (p) => ({
+    for (const st of Object.values(subRepliesByParent.value)) {
+      st.items = st.items.filter((p) => p.post_id !== target.post_id);
+    }
+    const decIds = new Set<string>();
+    if (target.root_post_id) decIds.add(target.root_post_id);
+    if (target.root_reply_id) decIds.add(target.root_reply_id);
+    if (decIds.size === 0 && target.reply_to_post_id) decIds.add(target.reply_to_post_id);
+    for (const pid of decIds) {
+      syncPostAcrossLists(pid, (p) => ({
         ...p,
         reply_count: Math.max(0, p.reply_count - 1),
       }));
@@ -1722,6 +1846,17 @@ onBeforeUnmount(() => {
           </div>
 
           <template v-else-if="detailPost">
+            <!-- 从通知直达某条回复时，提供一键回到原帖的入口 -->
+            <button
+              v-if="detailPost.reply_to_post_id"
+              type="button"
+              class="zuno-thread-parent-bar"
+              @click="openPostDetail(detailPost.root_post_id || detailPost.reply_to_post_id)"
+            >
+              <span>↑</span>
+              <span class="mn-text">ᠡᠬᠢ ᠨᠡᠢᠲᠡᠯᠡᠯ</span>
+            </button>
+
             <PostCard
               :post="detailPost"
               :current-user-id="auth.user.value?.user_id"
@@ -1759,27 +1894,95 @@ onBeforeUnmount(() => {
               ᠬᠠᠷᠢᠭᠤ ᠦᠭᠡᠢ
             </div>
 
-            <PostCard
-              v-for="rep in detailReplies"
-              :key="rep.post_id"
-              :post="rep"
-              :current-user-id="auth.user.value?.user_id"
-              @open-post="openPostDetail($event)"
-              @open-post-by-id="openPostDetail($event)"
-              @open-profile="openProfile($event)"
-              @open-hashtag="openHashtag($event)"
-              @toggle-like="handleToggleLike"
-              @toggle-repost="handleToggleRepost"
-              @quote="openCompose({ quotePost: $event })"
-              @reply="openCompose({ replyTo: $event })"
-              @report="openReport('post', $event.post_id, '@' + $event.author.username)"
-              @delete="deleteCandidate = $event"
-              @share="handleSharePost"
-              @toggle-bookmark="handleToggleBookmark"
-              @edit="openCompose({ editPost: $event })"
-              @share-dm="openShareDm"
-              @open-lightbox="lightbox = $event"
-            />
+            <template v-for="rep in detailReplies" :key="rep.post_id">
+              <PostCard
+                :post="rep"
+                :current-user-id="auth.user.value?.user_id"
+                :is-reply-item="true"
+                @open-post-by-id="openPostDetail($event)"
+                @open-profile="openProfile($event)"
+                @open-hashtag="openHashtag($event)"
+                @toggle-like="handleToggleLike"
+                @toggle-repost="handleToggleRepost"
+                @quote="openCompose({ quotePost: $event })"
+                @reply="openCompose({ replyTo: $event })"
+                @report="openReport('post', $event.post_id, '@' + $event.author.username)"
+                @delete="deleteCandidate = $event"
+                @share="handleSharePost"
+                @toggle-bookmark="handleToggleBookmark"
+                @edit="openCompose({ editPost: $event })"
+                @share-dm="openShareDm"
+                @open-lightbox="lightbox = $event"
+              />
+
+              <!-- 一级评论右侧：原地展开 / 收起二级楼中楼 -->
+              <template
+                v-if="
+                  !detailPost.reply_to_post_id &&
+                  (rep.reply_count > 0 || (subRepliesByParent[rep.post_id]?.items.length ?? 0) > 0)
+                "
+              >
+                <button
+                  v-if="!subRepliesByParent[rep.post_id]?.expanded"
+                  type="button"
+                  class="zuno-subreply-toggle"
+                  @click="toggleSubReplies(rep)"
+                >
+                  <span class="zuno-subreply-toggle__ico">↳</span>
+                  <span class="mn-text">
+                    {{ rep.reply_count }} ᠬᠠᠷᠢᠭᠤ ᠦᠵᠡᠬᠦ
+                  </span>
+                </button>
+
+                <section v-else class="zuno-subreply-group">
+                  <div v-if="subRepliesByParent[rep.post_id]?.loading" class="zuno-subreply-loading mn-text">
+                    ᠠᠴᠢᠶᠠᠯᠠᠵᠤ ᠪᠠᠢᠨ᠎ᠠ…
+                  </div>
+
+                  <PostCard
+                    v-for="sub in subRepliesByParent[rep.post_id]?.items ?? []"
+                    :key="sub.post_id"
+                    :post="sub"
+                    :current-user-id="auth.user.value?.user_id"
+                    :is-sub-reply="true"
+                    :parent-comment-id="rep.post_id"
+                    @open-post-by-id="openPostDetail($event)"
+                    @open-profile="openProfile($event)"
+                    @open-hashtag="openHashtag($event)"
+                    @toggle-like="handleToggleLike"
+                    @toggle-repost="handleToggleRepost"
+                    @quote="openCompose({ quotePost: $event })"
+                    @reply="openCompose({ replyTo: $event })"
+                    @report="openReport('post', $event.post_id, '@' + $event.author.username)"
+                    @delete="deleteCandidate = $event"
+                    @share="handleSharePost"
+                    @toggle-bookmark="handleToggleBookmark"
+                    @edit="openCompose({ editPost: $event })"
+                    @share-dm="openShareDm"
+                    @open-lightbox="lightbox = $event"
+                  />
+
+                  <div class="zuno-subreply-controls">
+                    <button
+                      v-if="subRepliesByParent[rep.post_id]?.hasMore"
+                      type="button"
+                      class="zuno-vbtn mn-text"
+                      :disabled="subRepliesByParent[rep.post_id]?.loadingMore"
+                      @click="loadMoreSubReplies(rep.post_id)"
+                    >
+                      {{ subRepliesByParent[rep.post_id]?.loadingMore ? '…' : 'ᠨᠡᠮᠡᠵᠦ ᠦᠵᠡᠬᠦ' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="zuno-vbtn mn-text"
+                      @click="toggleSubReplies(rep)"
+                    >
+                      ᠬᠤᠷᠢᠶᠠᠬᠤ
+                    </button>
+                  </div>
+                </section>
+              </template>
+            </template>
 
             <button
               v-if="detailHasMore"

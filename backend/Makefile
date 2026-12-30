@@ -19,3 +19,4 @@ migrate:
 	psql "$(DATABASE_URL)" -f migrations/004_dm_conversations.sql
 	psql "$(DATABASE_URL)" -f migrations/005_groups.sql
 	psql "$(DATABASE_URL)" -f migrations/006_phase4.sql
+	psql "$(DATABASE_URL)" -f migrations/007_reply_threads.sql

@@ -10,6 +10,9 @@ const props = defineProps<{
   post: PostItem;
   currentUserId?: string;
   isDetail?: boolean;
+  isReplyItem?: boolean;
+  isSubReply?: boolean;
+  parentCommentId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -60,6 +63,27 @@ const quoteThumbs = computed(() =>
 );
 
 const timeLabel = computed(() => formatRelativeTime(props.post.created_at));
+
+const showReplyTarget = computed(() => {
+  if (!props.post.reply_to_author) return false;
+  if (props.isSubReply) {
+    return Boolean(
+      props.parentCommentId && props.post.reply_to_post_id !== props.parentCommentId,
+    );
+  }
+  return Boolean(props.isDetail && props.post.reply_to_post_id);
+});
+
+const cardClickable = computed(() => !props.isDetail && !props.isReplyItem && !props.isSubReply);
+
+function handleReplyBtnClick(): void {
+  // 在信息流卡片上，已有评论时点评论图标直接进详情查看评论；详情/评论内始终打开回复框
+  if (cardClickable.value && props.post.reply_count > 0) {
+    emit('openPost', props.post);
+    return;
+  }
+  emit('reply', props.post);
+}
 
 function formatRelativeTime(iso: string): string {
   const d = new Date(iso);
@@ -184,8 +208,12 @@ onBeforeUnmount(unbindMoreListeners);
 <template>
   <article
     class="zuno-post-card"
-    :class="{ 'is-detail': isDetail }"
-    @click="!isDetail && emit('openPost', post)"
+    :class="{
+      'is-detail': isDetail,
+      'is-reply-item': isReplyItem,
+      'is-subreply': isSubReply,
+    }"
+    @click="cardClickable && emit('openPost', post)"
   >
     <!-- Top-left author avatar & metadata column -->
     <header class="zuno-post-head">
@@ -223,6 +251,24 @@ onBeforeUnmount(unbindMoreListeners);
 
     <!-- Tokenized content, media & optional nested quote card -->
     <div class="zuno-post-body-col">
+      <button
+        v-if="showReplyTarget && post.reply_to_author"
+        type="button"
+        class="zuno-reply-target-tag"
+        @click.stop="emit('openProfile', post.reply_to_author.username)"
+      >
+        <span>↳</span>
+        <span
+          :class="
+            isMongolian(post.reply_to_author.display_name || post.reply_to_author.username)
+              ? 'mn-text'
+              : 'is-sideways'
+          "
+        >
+          {{ post.reply_to_author.display_name || post.reply_to_author.username }}
+        </span>
+      </button>
+
       <p
         v-if="contentTokens.length > 0"
         class="zuno-post-content"
@@ -350,12 +396,12 @@ onBeforeUnmount(unbindMoreListeners);
         type="button"
         class="zuno-act-btn"
         :title="post.reply_count > 0 ? `ᠬᠠᠷᠢᠭᠤᠯᠬᠤ (${post.reply_count})` : 'ᠬᠠᠷᠢᠭᠤᠯᠬᠤ (Reply)'"
-        @click="emit('reply', post)"
+        @click="handleReplyBtnClick"
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
         </svg>
-        <span v-if="post.reply_count > 0" class="zuno-act-count">
+        <span v-if="!isSubReply && post.reply_count > 0" class="zuno-act-count">
           {{ formatCompactCount(post.reply_count) }}
         </span>
       </button>
