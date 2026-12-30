@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   extractVoiceMeta,
+  formatVoiceDuration,
   isVoiceAttachment,
   MAX_VOICE_DURATION_MS,
   useVoiceHoldGesture,
@@ -12,6 +13,7 @@ import {
 } from '@mgl-messaging';
 import type { GroupInfo, GroupQuota, UserProfile, ZunoApiClient } from '../api/zuno';
 import type { ZunoChatController } from '../composables/useZunoChat';
+import { copyText } from '../utils/clipboard';
 import VerticalTextInput from './VerticalTextInput.vue';
 import CreateGroupSheet from './CreateGroupSheet.vue';
 import GroupMembersSheet from './GroupMembersSheet.vue';
@@ -32,6 +34,7 @@ const emit = defineEmits<{
   openPostById: [postId: string];
   openProfile: [username: string];
   error: [msg: string];
+  toast: [text: string, kind?: 'info' | 'error'];
 }>();
 
 const activeConvId = ref('');
@@ -117,6 +120,8 @@ async function expandComposer(shouldFocus = true): Promise<void> {
 }
 
 function handleMobileBack(): void {
+  cancelLongPress();
+  closeCtxMenu();
   voice.cancel();
   composerInputRef.value?.hideKeyboard();
   composerCollapsed.value = true;
@@ -147,6 +152,9 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  cancelLongPress();
+  window.clearTimeout(suppressClickResetTimer);
+  window.removeEventListener('keydown', onCtxKeydown);
   window.removeEventListener('resize', onViewportResize);
   props.chat.setViewingConversation('');
   if (typeof document !== 'undefined') {
@@ -202,10 +210,31 @@ const isActiveGroupCreator = computed(() =>
 
 const connectionState = computed(() => msgApi.value?.connectionState.value ?? 'disconnected');
 
+const CLUSTER_GAP_MS = 5 * 60 * 1000;
+
+interface RenderedMessage {
+  msg: UIMessage;
+  isMine: boolean;
+  showAvatar: boolean;
+  showSender: boolean;
+  showTime: boolean;
+  isGroupedPrev: boolean;
+  isGroupedNext: boolean;
+}
+
 interface DayGroup {
   key: string;
   label: string;
-  items: UIMessage[];
+  items: RenderedMessage[];
+}
+
+function canCluster(a: UIMessage, b: UIMessage): boolean {
+  if (a.sender_id !== b.sender_id) return false;
+  if (a.deleted_at || b.deleted_at) return false;
+  const ta = Date.parse(a.created_at);
+  const tb = Date.parse(b.created_at);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return false;
+  return Math.abs(tb - ta) <= CLUSTER_GAP_MS;
 }
 
 function dayKey(iso: string): string {
@@ -222,21 +251,45 @@ function formatDayLabel(key: string): string {
 }
 
 const dayGroups = computed<DayGroup[]>(() => {
-  const groups: DayGroup[] = [];
+  const rawGroups: Array<{ key: string; label: string; msgs: UIMessage[] }> = [];
   let prevDay = '';
   for (const msg of activeMessages.value) {
     const dk = dayKey(msg.created_at);
-    if (groups.length === 0 || (dk && dk !== prevDay)) {
-      groups.push({
+    if (rawGroups.length === 0 || (dk && dk !== prevDay)) {
+      rawGroups.push({
         key: dk || msg.message_id,
         label: dk ? formatDayLabel(dk) : '',
-        items: [],
+        msgs: [],
       });
     }
-    groups[groups.length - 1].items.push(msg);
+    rawGroups[rawGroups.length - 1].msgs.push(msg);
     if (dk) prevDay = dk;
   }
-  return groups;
+
+  const myId = props.currentUser.user_id;
+  const inGroup = isActiveGroup.value;
+
+  return rawGroups.map((g) => ({
+    key: g.key,
+    label: g.label,
+    items: g.msgs.map((msg, idx) => {
+      const prev = idx > 0 ? g.msgs[idx - 1] : null;
+      const next = idx < g.msgs.length - 1 ? g.msgs[idx + 1] : null;
+      const isMine = msg.sender_id === myId;
+      const isGroupedPrev = Boolean(prev && canCluster(prev, msg));
+      const isGroupedNext = Boolean(next && canCluster(msg, next));
+      return {
+        msg,
+        isMine,
+        // 对方在簇首(左上)显示头像，本人在簇尾(右下)显示头像
+        showAvatar: isMine ? !isGroupedNext : !isGroupedPrev,
+        showSender: inGroup && !isMine && !isGroupedPrev,
+        showTime: !isGroupedNext || msg.delivery_status !== 'sent',
+        isGroupedPrev,
+        isGroupedNext,
+      };
+    }),
+  }));
 });
 
 function isMongolian(text: string): boolean {
@@ -274,6 +327,8 @@ function scrollToLatest(smooth = false): void {
 }
 
 async function handleTimelineScroll(): Promise<void> {
+  cancelLongPress();
+  if (ctxMenu.value) closeCtxMenu();
   const el = timelineRef.value;
   const convId = activeConvId.value;
   const m = msgApi.value;
@@ -343,7 +398,44 @@ function conversationLabel(conv: Conversation): string {
   return peer?.display_name || peer?.username || conv.conversation_id.slice(0, 8);
 }
 
+function shouldShowPeerHandle(conv: Conversation): boolean {
+  if (conv.conversation_type !== 'direct') return false;
+  const peer = peerByConv[conv.conversation_id];
+  if (!peer?.username) return false;
+  const display = (peer.display_name || '').trim().toLowerCase();
+  return Boolean(display && display !== peer.username.trim().toLowerCase());
+}
+
+function formatConvTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toTimeString().slice(0, 5);
+  }
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function conversationPreview(conv: Conversation): string {
+  const list = msgApi.value?.messagesByConv[conv.conversation_id];
+  const last = list && list.length > 0 ? list[list.length - 1] : null;
+  if (!last) return '';
+  if (last.deleted_at) return '〈 ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ 〉';
+  const voices = voiceAttachmentsOf(last);
+  if (voices.length > 0) {
+    const meta = voiceMetaOf(last, voices[0]);
+    return meta.durationMs > 0 ? `🎙 ${formatVoiceDuration(meta.durationMs)}` : '🎙';
+  }
+  const shared = parseSharedPost(last);
+  if (shared) return `↗ ${shared.excerpt || shared.author}`;
+  const text = String(last.content?.text || '').replace(/\s+/g, ' ').trim();
+  return text ? Array.from(text).slice(0, 32).join('') : '';
+}
+
 async function selectConversation(convId: string, openOnMobile = true): Promise<void> {
+  cancelLongPress();
+  closeCtxMenu();
   const m = msgApi.value;
   if (!m) return;
   if (convId !== activeConvId.value) {
@@ -486,6 +578,182 @@ function parseSharedPost(msg: UIMessage): { postId: string; author: string; exce
   };
 }
 
+const RECALL_WINDOW_MS = 2 * 60 * 1000;
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_MOVE_PX = 8;
+
+interface MsgContextMenuState {
+  msg: UIMessage;
+  x: number;
+  y: number;
+  openedAt: number;
+}
+
+const ctxMenu = ref<MsgContextMenuState | null>(null);
+const ctxMenuRef = ref<HTMLElement | null>(null);
+const ctxMenuStyle = ref<Record<string, string>>({});
+const recallBusy = ref(false);
+
+let lpTimer = 0;
+let lpPointerId: number | null = null;
+let lpStartX = 0;
+let lpStartY = 0;
+let suppressNextClick = false;
+let suppressClickResetTimer = 0;
+
+function extractCopyableText(msg: UIMessage): string {
+  if (msg.deleted_at || voiceAttachmentsOf(msg).length > 0) return '';
+  const shared = parseSharedPost(msg);
+  if (shared) return shared.excerpt.trim();
+  return String(msg.content?.text || '').trim();
+}
+
+function canRecallMessage(msg: UIMessage, nowMs: number): boolean {
+  if (msg.sender_id !== props.currentUser.user_id) return false;
+  if (msg.deleted_at || msg.delivery_status !== 'sent') return false;
+  if (!msg.message_id || msg.message_id.startsWith('local:')) return false;
+  const createdMs = Date.parse(msg.created_at);
+  if (Number.isNaN(createdMs)) return false;
+  return nowMs - createdMs <= RECALL_WINDOW_MS;
+}
+
+const ctxCopyText = computed(() => (ctxMenu.value ? extractCopyableText(ctxMenu.value.msg) : ''));
+const ctxCanRecall = computed(() =>
+  ctxMenu.value ? canRecallMessage(ctxMenu.value.msg, ctxMenu.value.openedAt) : false,
+);
+
+function cancelLongPress(): void {
+  window.clearTimeout(lpTimer);
+  lpTimer = 0;
+  lpPointerId = null;
+}
+
+function closeCtxMenu(): void {
+  ctxMenu.value = null;
+}
+
+async function openCtxMenu(msg: UIMessage, clientX: number, clientY: number): Promise<void> {
+  const nowMs = Date.now();
+  const hasCopy = Boolean(extractCopyableText(msg));
+  const hasRecall = canRecallMessage(msg, nowMs);
+  if (!hasCopy && !hasRecall) return;
+
+  ctxMenu.value = { msg, x: clientX, y: clientY, openedAt: nowMs };
+  ctxMenuStyle.value = { left: `${Math.round(clientX)}px`, top: `${Math.round(clientY)}px` };
+
+  await nextTick();
+  const el = ctxMenuRef.value;
+  if (!el || !ctxMenu.value) return;
+  const rect = el.getBoundingClientRect();
+  const vw = window.visualViewport?.width ?? window.innerWidth;
+  const vh = window.visualViewport?.height ?? window.innerHeight;
+  const pad = 12;
+  const left = Math.max(pad, Math.min(vw - rect.width - pad, clientX - rect.width / 2));
+  const top = Math.max(pad, Math.min(vh - rect.height - pad, clientY - rect.height - 10));
+  ctxMenuStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(top)}px`,
+  };
+}
+
+function onCardPointerDown(e: PointerEvent, msg: UIMessage): void {
+  if (e.pointerType === 'mouse' || msg.deleted_at) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('.mgl-voice-play, .mgl-voice-speed, .zuno-dm-sender')) return;
+
+  const nowMs = Date.now();
+  if (!extractCopyableText(msg) && !canRecallMessage(msg, nowMs)) return;
+
+  cancelLongPress();
+  lpPointerId = e.pointerId;
+  lpStartX = e.clientX;
+  lpStartY = e.clientY;
+
+  lpTimer = window.setTimeout(() => {
+    lpTimer = 0;
+    lpPointerId = null;
+    suppressNextClick = true;
+    window.clearTimeout(suppressClickResetTimer);
+    suppressClickResetTimer = window.setTimeout(() => {
+      suppressNextClick = false;
+    }, 500);
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      // Ignore unsupported devices
+    }
+    void openCtxMenu(msg, lpStartX, lpStartY);
+  }, LONG_PRESS_MS);
+}
+
+function onCardPointerMove(e: PointerEvent): void {
+  if (!lpTimer || lpPointerId !== e.pointerId) return;
+  if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > LONG_PRESS_MOVE_PX) {
+    cancelLongPress();
+  }
+}
+
+function onCardPointerEnd(e: PointerEvent): void {
+  if (lpPointerId === e.pointerId) {
+    cancelLongPress();
+  }
+}
+
+function onCardClickCapture(e: MouseEvent): void {
+  if (!suppressNextClick) return;
+  suppressNextClick = false;
+  window.clearTimeout(suppressClickResetTimer);
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function onCardContextMenu(e: MouseEvent, msg: UIMessage): void {
+  if (msg.deleted_at) return;
+  const nowMs = Date.now();
+  if (!extractCopyableText(msg) && !canRecallMessage(msg, nowMs)) return;
+  e.preventDefault();
+  cancelLongPress();
+  if (ctxMenu.value?.msg.message_id === msg.message_id) return;
+  void openCtxMenu(msg, e.clientX, e.clientY);
+}
+
+async function handleCtxCopy(): Promise<void> {
+  const text = ctxCopyText.value;
+  closeCtxMenu();
+  if (!text) return;
+  try {
+    await copyText(text);
+    emit('toast', 'ᠬᠠᠭᠤᠯᠠᠭᠳᠠᠪᠠ');
+  } catch (err) {
+    emit('error', err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function handleCtxRecall(): Promise<void> {
+  const target = ctxMenu.value?.msg;
+  const convId = activeConvId.value;
+  const m = msgApi.value;
+  if (!target || !convId || !m || recallBusy.value) return;
+
+  recallBusy.value = true;
+  try {
+    await m.recallMessage(convId, target.message_id);
+    closeCtxMenu();
+    emit('toast', 'ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ');
+  } catch (err) {
+    closeCtxMenu();
+    emit('error', err instanceof Error ? err.message : String(err));
+  } finally {
+    recallBusy.value = false;
+  }
+}
+
+function onCtxKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && ctxMenu.value) {
+    closeCtxMenu();
+  }
+}
+
 watch(
   () => msgApi.value?.conversations.value ?? [],
   (list) => {
@@ -542,6 +810,7 @@ watch(
 );
 
 onMounted(async () => {
+  window.addEventListener('keydown', onCtxKeydown);
   window.addEventListener('resize', onViewportResize);
   await Promise.all([props.chat.ensureStarted(), refreshGroupMeta()]);
   if (props.initialPeerUserId) {
@@ -611,51 +880,69 @@ onMounted(async () => {
           type="button"
           class="zuno-dm-item"
           :class="{
-            active: conv.conversation_id === activeConvId,
+            active: !isMobileViewport && conv.conversation_id === activeConvId,
             unread: (unreadByConv[conv.conversation_id] ?? 0) > 0,
           }"
           @click="selectConversation(conv.conversation_id, true)"
         >
-          <span
-            class="zuno-dm-item-avatar"
-            :style="{
-              background:
-                conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]?.avatar_url
-                  ? 'transparent'
-                  : avatarColor(
-                      (conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]?.user_id) ||
-                        conv.conversation_id,
-                    ),
-            }"
-          >
-            <img
-              v-if="conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]?.avatar_url"
-              :src="peerByConv[conv.conversation_id].avatar_url"
-              alt=""
-            />
-            <AvatarInitial v-else :name="conversationLabel(conv)" />
-          </span>
+          <div class="zuno-dm-item-head">
+            <span
+              class="zuno-dm-item-avatar"
+              :style="{
+                background:
+                  conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]?.avatar_url
+                    ? 'transparent'
+                    : avatarColor(
+                        (conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]?.user_id) ||
+                          conv.conversation_id,
+                      ),
+              }"
+            >
+              <img
+                v-if="conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]?.avatar_url"
+                :src="peerByConv[conv.conversation_id].avatar_url"
+                alt=""
+              />
+              <AvatarInitial v-else :name="conversationLabel(conv)" />
+            </span>
 
-          <span v-if="conv.conversation_type === 'group'" class="zuno-ext-badge">GRP</span>
-          <span
-            class="zuno-dm-item-name"
-            :class="isMongolian(conversationLabel(conv)) ? 'mn-text' : 'is-sideways'"
+            <span v-if="conv.conversation_type === 'group'" class="zuno-ext-badge">GRP</span>
+
+            <span
+              class="zuno-dm-item-name"
+              :class="isMongolian(conversationLabel(conv)) ? 'mn-text' : 'is-sideways'"
+            >
+              {{ conversationLabel(conv) }}
+            </span>
+
+            <span
+              v-if="shouldShowPeerHandle(conv)"
+              class="zuno-post-handle"
+              :class="{ 'mn-text is-mn-handle': isMongolian(peerByConv[conv.conversation_id].username) }"
+            >
+              @{{ peerByConv[conv.conversation_id].username }}
+            </span>
+
+            <div class="zuno-dm-item-foot">
+              <span
+                v-if="(unreadByConv[conv.conversation_id] ?? 0) > 0"
+                class="zuno-dm-unread-badge"
+              >
+                {{ unreadByConv[conv.conversation_id] > 99 ? '99+' : unreadByConv[conv.conversation_id] }}
+              </span>
+              <time class="zuno-dm-item-time" :datetime="conv.updated_at">
+                {{ formatConvTime(conv.updated_at) }}
+              </time>
+            </div>
+          </div>
+
+          <p
+            v-if="conversationPreview(conv)"
+            class="zuno-dm-item-preview"
+            :class="isMongolian(conversationPreview(conv)) ? 'mn-text' : 'is-sideways'"
           >
-            {{ conversationLabel(conv) }}
-          </span>
-          <span
-            v-if="conv.conversation_type === 'direct' && peerByConv[conv.conversation_id]"
-            class="zuno-post-handle"
-            :class="{ 'mn-text is-mn-handle': isMongolian(peerByConv[conv.conversation_id].username) }"
-          >
-            @{{ peerByConv[conv.conversation_id].username }}
-          </span>
-          <span
-            v-if="(unreadByConv[conv.conversation_id] ?? 0) > 0"
-            class="zuno-dm-unread-badge"
-          >
-            {{ unreadByConv[conv.conversation_id] > 99 ? '99+' : unreadByConv[conv.conversation_id] }}
-          </span>
+            {{ conversationPreview(conv) }}
+          </p>
         </button>
       </div>
     </aside>
@@ -788,88 +1075,128 @@ onMounted(async () => {
               </div>
 
               <article
-                v-for="msg in group.items"
-                :key="msg.message_id"
-                class="zuno-dm-bubble"
-                :class="{ 'is-mine': msg.sender_id === currentUser.user_id }"
+                v-for="item in group.items"
+                :key="item.msg.message_id"
+                class="zuno-dm-msg"
+                :class="{
+                  'is-mine': item.isMine,
+                  'is-grouped-prev': item.isGroupedPrev,
+                  'has-tail': item.showAvatar,
+                  'is-bare':
+                    !item.msg.deleted_at &&
+                    (voiceAttachmentsOf(item.msg).length > 0 ||
+                      Boolean(parseSharedPost(item.msg))),
+                  'is-recalled': Boolean(item.msg.deleted_at),
+                }"
               >
-                <header class="zuno-dm-bubble-head">
+                <div class="zuno-dm-avatar-slot">
                   <button
+                    v-if="item.showAvatar"
                     type="button"
                     class="zuno-dm-msg-avatar"
                     :style="{
-                      background: senderProfile(msg.sender_id)?.avatar_url
+                      background: senderProfile(item.msg.sender_id)?.avatar_url
                         ? 'transparent'
-                        : avatarColor(msg.sender_id),
+                        : avatarColor(item.msg.sender_id),
                     }"
-                    @click="senderProfile(msg.sender_id)?.username && emit('openProfile', senderProfile(msg.sender_id)!.username)"
+                    @click="
+                      senderProfile(item.msg.sender_id)?.username &&
+                        emit('openProfile', senderProfile(item.msg.sender_id)!.username)
+                    "
                   >
                     <img
-                      v-if="senderProfile(msg.sender_id)?.avatar_url"
-                      :src="senderProfile(msg.sender_id)!.avatar_url"
+                      v-if="senderProfile(item.msg.sender_id)?.avatar_url"
+                      :src="senderProfile(item.msg.sender_id)!.avatar_url"
                       alt=""
                     />
-                    <AvatarInitial v-else :name="senderLabel(msg.sender_id)" />
+                    <AvatarInitial v-else :name="senderLabel(item.msg.sender_id)" />
                   </button>
+                </div>
 
+                <div
+                  class="zuno-dm-card"
+                  :class="{ 'is-menu-target': ctxMenu?.msg.message_id === item.msg.message_id }"
+                  @pointerdown="onCardPointerDown($event, item.msg)"
+                  @pointermove="onCardPointerMove"
+                  @pointerup="onCardPointerEnd"
+                  @pointercancel="onCardPointerEnd"
+                  @click.capture="onCardClickCapture"
+                  @contextmenu="onCardContextMenu($event, item.msg)"
+                >
+                  <!-- 群聊对方簇首显示轻量昵称列，不影响气泡外沿对齐 -->
                   <button
+                    v-if="item.showSender"
                     type="button"
                     class="zuno-dm-sender"
-                    :class="isMongolian(senderLabel(msg.sender_id)) ? 'mn-text' : 'is-sideways'"
-                    @click="senderProfile(msg.sender_id)?.username && emit('openProfile', senderProfile(msg.sender_id)!.username)"
+                    :class="isMongolian(senderLabel(item.msg.sender_id)) ? 'mn-text' : 'is-sideways'"
+                    @click="
+                      senderProfile(item.msg.sender_id)?.username &&
+                        emit('openProfile', senderProfile(item.msg.sender_id)!.username)
+                    "
                   >
-                    {{ senderLabel(msg.sender_id) }}
+                    {{ senderLabel(item.msg.sender_id) }}
                   </button>
 
-                  <time class="zuno-post-time" :datetime="msg.created_at">
-                    {{ formatTime(msg.created_at) }}
-                  </time>
-                </header>
-
-                <div class="zuno-dm-bubble-body">
-                  <p v-if="msg.deleted_at" class="zuno-dm-recalled mn-text">
+                  <p v-if="item.msg.deleted_at" class="zuno-dm-recalled mn-text">
                     〈 ᠪᠤᠴᠠᠭᠠᠭᠳᠠᠪᠠ 〉
                   </p>
                   <div
-                    v-else-if="parseSharedPost(msg)"
+                    v-else-if="parseSharedPost(item.msg)"
                     class="zuno-quote-card"
-                    @click="emit('openPostById', parseSharedPost(msg)!.postId)"
+                    @click="emit('openPostById', parseSharedPost(item.msg)!.postId)"
                   >
-                    <span class="zuno-quote-author mn-text">↗ {{ parseSharedPost(msg)!.author }}</span>
-                    <p class="zuno-quote-text mn-text">{{ parseSharedPost(msg)!.excerpt }}</p>
+                    <span class="zuno-quote-author mn-text">
+                      ↗ {{ parseSharedPost(item.msg)!.author }}
+                    </span>
+                    <p class="zuno-quote-text mn-text">{{ parseSharedPost(item.msg)!.excerpt }}</p>
                   </div>
-                  <template v-else-if="voiceAttachmentsOf(msg).length > 0">
+                  <template v-else-if="voiceAttachmentsOf(item.msg).length > 0">
                     <VoiceMessageBubble
-                      v-for="att in voiceAttachmentsOf(msg)"
+                      v-for="att in voiceAttachmentsOf(item.msg)"
                       :key="att.attachment_id || att.storage_file_id"
-                      :message-id="msg.message_id"
+                      :message-id="item.msg.message_id"
                       :attachment-id="att.attachment_id"
-                      :duration-ms="voiceMetaOf(msg, att).durationMs"
-                      :waveform="voiceMetaOf(msg, att).waveform"
-                      :is-mine="msg.sender_id === currentUser.user_id"
-                      :sending="msg.delivery_status !== 'sent' || !att.attachment_id"
+                      :duration-ms="voiceMetaOf(item.msg, att).durationMs"
+                      :waveform="voiceMetaOf(item.msg, att).waveform"
+                      :is-mine="item.isMine"
+                      :sending="item.msg.delivery_status !== 'sent' || !att.attachment_id"
                       :resolve-url="chat.resolveAttachmentUrl"
                     />
                   </template>
                   <p
                     v-else
-                    class="zuno-post-content"
-                    :class="isMongolian(String(msg.content?.text || '')) ? 'mn-text' : 'is-non-mongolian'"
+                    class="zuno-dm-text"
+                    :class="
+                      isMongolian(String(item.msg.content?.text || ''))
+                        ? 'mn-text'
+                        : 'is-non-mongolian'
+                    "
                   >
-                    {{ String(msg.content?.text || '') }}
+                    {{ String(item.msg.content?.text || '') }}
                   </p>
+                </div>
 
-                  <div v-if="msg.delivery_status !== 'sent'" class="zuno-dm-status">
-                    <span v-if="msg.delivery_status === 'queued' || msg.delivery_status === 'sending'">…</span>
-                    <button
-                      v-else-if="msg.delivery_status === 'failed' && msg.client_message_id"
-                      type="button"
-                      class="zuno-icon-btn bordered"
-                      @click="handleRetry(msg.client_message_id)"
-                    >
-                      Retry
-                    </button>
-                  </div>
+                <div v-if="item.showTime" class="zuno-dm-meta">
+                  <time class="zuno-dm-time" :datetime="item.msg.created_at">
+                    {{ formatTime(item.msg.created_at) }}
+                  </time>
+                  <span
+                    v-if="
+                      item.msg.delivery_status === 'queued' ||
+                      item.msg.delivery_status === 'sending'
+                    "
+                    class="zuno-dm-pending"
+                  >
+                    …
+                  </span>
+                  <button
+                    v-else-if="item.msg.delivery_status === 'failed' && item.msg.client_message_id"
+                    type="button"
+                    class="zuno-icon-btn bordered zuno-dm-retry"
+                    @click="handleRetry(item.msg.client_message_id)"
+                  >
+                    Retry
+                  </button>
                 </div>
               </article>
             </section>
@@ -1036,5 +1363,51 @@ onMounted(async () => {
       @open-profile="(u) => { membersOpen = false; emit('openProfile', u); }"
       @close="membersOpen = false"
     />
+
+    <div
+      v-if="ctxMenu"
+      class="zuno-dm-ctx-backdrop"
+      @click="closeCtxMenu"
+      @contextmenu.prevent="closeCtxMenu"
+    >
+      <div
+        ref="ctxMenuRef"
+        class="zuno-dm-ctx-menu"
+        :style="ctxMenuStyle"
+        role="menu"
+        aria-label="Message actions"
+        @click.stop
+      >
+        <button
+          v-if="ctxCopyText"
+          type="button"
+          role="menuitem"
+          class="zuno-dm-ctx-item"
+          :disabled="recallBusy"
+          @click="handleCtxCopy"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+          <span class="mn-text">ᠬᠠᠭᠤᠯᠬᠤ</span>
+        </button>
+
+        <button
+          v-if="ctxCanRecall"
+          type="button"
+          role="menuitem"
+          class="zuno-dm-ctx-item is-danger"
+          :disabled="recallBusy"
+          @click="handleCtxRecall"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 14 4 9 9 4" />
+            <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+          </svg>
+          <span class="mn-text">{{ recallBusy ? '…' : 'ᠪᠤᠴᠠᠭᠠᠬᠤ' }}</span>
+        </button>
+      </div>
+    </div>
   </Teleport>
 </template>

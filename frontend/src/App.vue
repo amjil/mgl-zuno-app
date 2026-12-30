@@ -1533,6 +1533,7 @@ onBeforeUnmount(() => {
       :initial-peer-user-id="messagePeerUserId"
       @open-post-by-id="openPostDetail($event)"
       @open-profile="openProfile($event)"
+      @toast="(text, kind) => showToast(text, kind || 'info')"
       @error="showError"
     />
 

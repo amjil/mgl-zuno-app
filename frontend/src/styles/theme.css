@@ -2311,9 +2311,12 @@ a:focus-visible {
   overflow-y: hidden;
   display: flex;
   flex-direction: column; /* left -> right */
-  align-items: flex-start;
-  gap: 0.38rem;
-  padding: 0.75rem 0.5rem;
+  align-items: stretch; /* 所有会话列上下齐平，消除参差感 */
+  gap: 0.5rem;
+  padding:
+    calc(0.75rem + var(--mn-safe-top, 0px))
+    0.55rem
+    calc(0.75rem + var(--mn-safe-bottom, 0px));
   box-sizing: border-box;
 }
 
@@ -2325,47 +2328,55 @@ a:focus-visible {
 
 .zuno-dm-item {
   flex: 0 0 auto;
-  min-height: 9rem;
-  max-height: 100%;
-  border: 1px solid transparent;
-  border-left: 2.5px solid transparent;
-  border-radius: 0.75rem;
-  padding: 0.55rem 0.42rem;
+  height: 100%;
+  min-width: 3.15rem;
+  max-width: 5.4rem;
+  border: 1px solid var(--mn-line);
+  border-radius: 0.9rem;
+  padding: 0.7rem 0.48rem;
   background: var(--mn-surface);
   color: var(--mn-text);
   display: flex;
-  flex-direction: row; /* top -> bottom */
-  align-items: center;
-  gap: 0.42rem;
+  flex-direction: column; /* left -> right: 身份列 | [摘要列] */
+  align-items: stretch;
+  gap: 0.35rem;
   cursor: pointer;
   box-sizing: border-box;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
 }
 
 .zuno-dm-item:hover {
   background: #edf4ff;
-  border-color: rgba(37, 99, 235, 0.22);
+  border-color: rgba(37, 99, 235, 0.28);
 }
 
 .zuno-dm-item.unread {
-  border-color: rgba(37, 99, 235, 0.28);
+  border-color: rgba(37, 99, 235, 0.38);
 }
 
 .zuno-dm-item.active {
   background: #dbeafe;
-  border-color: rgba(37, 99, 235, 0.32);
-  border-left-color: var(--mn-accent);
+  border-color: rgba(37, 99, 235, 0.45);
+}
+
+.zuno-dm-item-head {
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: row; /* top -> bottom: 头像 | 名称 | 底部时间与未读 */
+  align-items: center;
+  gap: 0.48rem;
 }
 
 .zuno-dm-item-avatar {
   writing-mode: horizontal-tb;
   flex: 0 0 auto;
-  width: 1.95rem;
-  height: 1.95rem;
-  border-radius: 0.62rem;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 50%; /* 与聊天页圆形头像保持统一 */
   color: #ffffff;
   font-family: var(--mn-font-ui);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   overflow: hidden;
   display: inline-flex;
@@ -2380,10 +2391,41 @@ a:focus-visible {
 }
 
 .zuno-dm-item-name {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 600;
   color: var(--mn-text);
-  max-inline-size: 9rem;
+  max-inline-size: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zuno-dm-item-foot {
+  margin-inline-start: auto; /* 推至列尾底部 */
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.zuno-dm-item-time {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 11px;
+  color: var(--mn-muted);
+  opacity: 0.78;
+  white-space: nowrap;
+}
+
+.zuno-dm-item-preview {
+  flex: 0 1 auto;
+  margin: 0;
+  padding-top: 2.6rem; /* 与头像下方名称起始线齐平 */
+  padding-left: 0.35rem;
+  border-left: 1px solid var(--mn-line);
+  font-size: 13.5px;
+  color: var(--mn-muted);
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2391,11 +2433,10 @@ a:focus-visible {
 
 .zuno-dm-unread-badge {
   writing-mode: horizontal-tb;
-  margin-inline-start: auto;
   flex: 0 0 auto;
-  min-width: 1.2rem;
-  height: 1.2rem;
-  padding: 0 0.28rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.3rem;
   border-radius: 999px;
   background: var(--mn-accent);
   color: #ffffff;
@@ -2503,24 +2544,19 @@ a:focus-visible {
   padding: 0 0.4rem;
 }
 
-/* Middle Timeline (Xamt-Style Full-Height Vertical-LR Columns) */
+/* Middle Timeline */
 .zuno-dm-timeline {
+  --zuno-dm-max-h: calc(var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px) - 3.5rem);
   flex: 1 1 0;
   min-width: 0;
   height: 100%;
-  background-color: var(--zuno-canvas-bg);
-  background-image: repeating-linear-gradient(
-    to right,
-    transparent,
-    transparent 47px,
-    rgba(37, 99, 235, 0.035) 48px
-  );
+  background: var(--zuno-canvas-bg);
 }
 
 .zuno-dm-timeline-inner {
-  gap: 0.35rem;
-  padding-inline: 1rem 1.25rem;
-  padding-block: 1rem 1.5rem;
+  gap: 0.9rem;
+  padding-inline: clamp(1.1rem, 4vh, 2.2rem) clamp(1.25rem, 4vh, 2.2rem);
+  padding-block: 1rem 1.75rem;
   align-items: stretch;
 }
 
@@ -2531,7 +2567,7 @@ a:focus-visible {
   display: flex;
   flex-direction: column; /* left -> right */
   align-items: stretch;
-  gap: 0.35rem;
+  gap: 0;
 }
 
 .zuno-dm-date-divider {
@@ -2540,83 +2576,76 @@ a:focus-visible {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: flex-end;
-  padding-block: 0.25rem;
+  justify-content: center;
+  margin-right: 0.75rem;
 }
 
 .zuno-dm-date-pill {
   padding: 0.55rem 0.24rem;
   border-radius: 999px;
   background: var(--zuno-spine-bg);
-  border: 1px solid var(--mn-line-strong);
+  border: 1px solid var(--mn-line);
   color: var(--mn-muted);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
 }
 
-.zuno-dm-bubble {
+/* Single message column: top-left peer vs bottom-right self */
+.zuno-dm-msg {
   flex: 0 0 auto;
-  height: 100%;
-  min-height: 0;
-  max-height: 100%;
-  width: fit-content;
-  max-width: none;
-  align-self: stretch;
-  padding: 0.65rem 0.7rem;
-  border-radius: 0.85rem;
-  border: 1px solid transparent;
-  border-left: 2.5px solid transparent;
-  background: transparent;
+  height: auto;
+  max-height: min(100%, var(--zuno-dm-max-h));
+  margin-left: 0.9rem;
+  align-self: flex-start; /* 对方贴顶 */
   display: flex;
-  flex-direction: column; /* left -> right: head col | body col */
-  align-items: stretch;
-  gap: 0.45rem;
-  overflow: visible;
+  flex-direction: row; /* top -> bottom: avatar | bubble | time */
+  align-items: flex-start; /* 左对齐：多列长消息头像锚在左上角 */
+  gap: 0.42rem;
   box-sizing: border-box;
-  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.zuno-dm-bubble:hover {
-  background: rgba(37, 99, 235, 0.05);
-  border-left-color: rgba(37, 99, 235, 0.35);
+.zuno-dm-msg:first-child,
+.zuno-dm-date-divider + .zuno-dm-msg {
+  margin-left: 0;
 }
 
-.zuno-dm-bubble.is-mine {
-  background: rgba(37, 99, 235, 0.055);
-  border-color: transparent;
-  border-left: 2.5px solid var(--mn-accent);
+.zuno-dm-msg.is-grouped-prev {
+  margin-left: 0.34rem; /* 同一人连发紧密成簇 */
 }
 
-.zuno-dm-bubble.is-mine:hover {
-  background: rgba(37, 99, 235, 0.09);
+.zuno-dm-msg.is-mine {
+  align-self: flex-end; /* 本人贴底 */
+  flex-direction: row-reverse; /* bottom -> top: avatar | bubble | time */
+  align-items: flex-end; /* 右对齐：多列长消息头像锚在右下角，形成对角线对称 */
 }
 
-.zuno-dm-bubble-head {
-  flex: 0 0 auto;
-  height: 100%;
-  display: flex;
-  flex-direction: row; /* top -> bottom */
+/* 固定高度头像槽位：连发隐藏头像时保持所有气泡基准线齐平 */
+.zuno-dm-avatar-slot {
+  writing-mode: horizontal-tb;
+  flex: 0 0 2rem;
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding-right: 0.35rem;
+  justify-content: center;
 }
 
 .zuno-dm-msg-avatar {
-  writing-mode: horizontal-tb;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   border: 0;
-  border-radius: 0.55rem;
+  border-radius: 50%;
   color: #ffffff;
   font-family: var(--mn-font-ui);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  box-shadow: var(--zuno-shadow-sm);
 }
 
 .zuno-dm-msg-avatar img {
@@ -2625,46 +2654,177 @@ a:focus-visible {
   object-fit: cover;
 }
 
-.zuno-dm-sender {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  background: transparent;
+.zuno-dm-card {
+  flex: 0 0 auto;
+  min-width: 2.35rem;
+  max-inline-size: calc(var(--zuno-dm-max-h) - 5.5rem);
+  max-height: calc(var(--zuno-dm-max-h) - 5.5rem);
+  padding: 0.68rem 0.56rem;
+  border-radius: 0.95rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line);
   color: var(--mn-text);
-  font-size: 13.5px;
+  box-shadow: var(--zuno-shadow-sm);
+  display: flex;
+  flex-direction: column; /* left -> right: [group sender] | text */
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.32rem;
+  box-sizing: border-box;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 120ms ease, box-shadow 140ms ease;
+}
+
+.zuno-dm-msg.has-tail:not(.is-mine) .zuno-dm-card {
+  border-top-left-radius: 0.28rem; /* 指向左上头像 */
+}
+
+.zuno-dm-msg.is-mine .zuno-dm-card {
+  background: linear-gradient(155deg, #2563eb, #4f46e5);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.22);
+}
+
+.zuno-dm-msg.is-mine.has-tail .zuno-dm-card {
+  border-bottom-right-radius: 0.28rem; /* 指向右下头像 */
+}
+
+.zuno-dm-msg.is-bare .zuno-dm-card {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.zuno-dm-msg.is-recalled .zuno-dm-card {
+  background: var(--zuno-spine-bg);
+  border: 1px dashed var(--mn-line-strong);
+  color: var(--mn-muted);
+  box-shadow: none;
+}
+
+.zuno-dm-sender {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 0.25rem 0 0;
+  margin: 0;
+  border-right: 1px solid var(--mn-line);
+  background: transparent;
+  color: var(--mn-accent-deep);
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.zuno-dm-bubble.is-mine .zuno-dm-sender {
-  color: var(--mn-accent-deep);
+.zuno-dm-text {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.7;
+  color: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-inline-size: 100%;
 }
 
-.zuno-dm-bubble-body {
-  flex: 0 0 auto;
-  height: 100%;
-  max-height: 100%;
-  max-inline-size: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.35rem;
+.zuno-dm-text.is-non-mongolian {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 .zuno-dm-recalled {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 14px;
   color: var(--mn-muted);
-  opacity: 0.78;
+  opacity: 0.8;
 }
 
-.zuno-dm-status {
+.zuno-dm-meta {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.12rem;
+}
+
+.zuno-dm-time {
+  text-orientation: sideways;
+  font-family: var(--mn-font-ui);
+  font-size: 10.5px;
+  color: var(--mn-muted);
+  opacity: 0.68;
+  white-space: nowrap;
+}
+
+.zuno-dm-pending {
   writing-mode: horizontal-tb;
-  margin-top: 0.35rem;
   font-family: var(--mn-font-ui);
   font-size: 11px;
   color: var(--mn-muted);
+}
+
+.zuno-dm-retry {
+  writing-mode: horizontal-tb;
+  height: 1.55rem;
+  font-size: 11px;
+}
+
+/* 语音气泡与文字气泡风格统一 */
+.zuno-dm-msg .mgl-voice-bubble {
+  height: min(14.5rem, calc(var(--zuno-dm-max-h) - 5.5rem));
+  border-color: var(--mn-line);
+  box-shadow: var(--zuno-shadow-sm);
+}
+
+.zuno-dm-msg.has-tail:not(.is-mine) .mgl-voice-bubble {
+  border-top-left-radius: 0.28rem;
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-bubble {
+  background: linear-gradient(155deg, #2563eb, #4f46e5);
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.22);
+}
+
+.zuno-dm-msg.is-mine.has-tail .mgl-voice-bubble {
+  border-bottom-right-radius: 0.28rem;
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-play {
+  background: rgba(255, 255, 255, 0.94);
+  color: #2563eb;
+  box-shadow: none;
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-spinner {
+  border-color: rgba(37, 99, 235, 0.28);
+  border-top-color: #2563eb;
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-bar {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-bar.is-active {
+  background: #ffffff;
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-time {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.zuno-dm-msg.is-mine .mgl-voice-speed {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
 }
 
 /* Fixed Right-Docked Vertical Composer */
@@ -3014,36 +3174,45 @@ mgl-candidates[variant="bar"] {
   background: #334155;
 }
 
+[data-theme="dark"] .zuno-dm-item {
+  background: #142038;
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
 [data-theme="dark"] .zuno-dm-item:hover {
   background: #1a2a47;
+  border-color: rgba(96, 165, 250, 0.32);
 }
 
 [data-theme="dark"] .zuno-dm-item.active {
-  background: rgba(96, 165, 250, 0.2);
-  border-color: rgba(96, 165, 250, 0.36);
-  border-left-color: var(--mn-accent);
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.42);
 }
 
-[data-theme="dark"] .zuno-dm-timeline {
-  background-image: repeating-linear-gradient(
-    to right,
-    transparent,
-    transparent 47px,
-    rgba(148, 163, 184, 0.05) 48px
-  );
+[data-theme="dark"] .zuno-dm-card,
+[data-theme="dark"] .zuno-dm-msg:not(.is-mine) .mgl-voice-bubble {
+  background: #17253e;
+  border-color: rgba(148, 163, 184, 0.16);
 }
 
-[data-theme="dark"] .zuno-dm-bubble:hover {
-  background: rgba(96, 165, 250, 0.08);
+[data-theme="dark"] .zuno-dm-msg.is-mine .zuno-dm-card,
+[data-theme="dark"] .zuno-dm-msg.is-mine .mgl-voice-bubble {
+  background: linear-gradient(155deg, #2563eb, #4338ca);
+  border-color: transparent;
+  color: #f8fafc;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.3);
 }
 
-[data-theme="dark"] .zuno-dm-bubble.is-mine {
-  background: rgba(96, 165, 250, 0.11);
-  border-left-color: var(--mn-accent);
+[data-theme="dark"] .zuno-dm-msg.is-bare .zuno-dm-card {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
-[data-theme="dark"] .zuno-dm-bubble.is-mine:hover {
-  background: rgba(96, 165, 250, 0.16);
+[data-theme="dark"] .zuno-dm-msg.is-recalled .zuno-dm-card {
+  background: var(--zuno-spine-bg);
+  border-color: var(--mn-line-strong);
+  box-shadow: none;
 }
 
 [data-theme="dark"] .zuno-dm-composer-collapse-btn:hover,
@@ -3204,9 +3373,27 @@ mgl-candidates[variant="bar"] {
   }
 
   /* Clear top-left back button (padding-inline-start) and bottom-right FAB (padding-block-end) */
+  .zuno-dm-shell.is-mobile-chat .zuno-dm-timeline {
+    --zuno-dm-max-h: calc(
+      var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px) - 6.5rem - var(--mn-safe-top, 0px) - var(--mn-safe-bottom, 0px)
+    );
+  }
+
   .zuno-dm-shell.is-mobile-chat .zuno-dm-timeline-inner {
-    padding-inline: calc(3.5rem + var(--mn-safe-top, 0px)) 1.25rem;
-    padding-block: 0.75rem 4.25rem;
+    padding-inline:
+      calc(clamp(3.6rem, 6.5vh, 5rem) + var(--mn-safe-top, 0px))
+      calc(clamp(1.6rem, 5vh, 3.2rem) + var(--mn-safe-bottom, 0px));
+    padding-block: 0.85rem 4.75rem;
+  }
+
+  :root.zuno-kb-open .zuno-dm-shell.is-mobile-chat .zuno-dm-timeline {
+    --zuno-dm-max-h: calc(
+      var(--mn-vh, 100dvh) - var(--zuno-kb-h, 0px) - 4rem - var(--mn-safe-top, 0px)
+    );
+  }
+
+  :root.zuno-kb-open .zuno-dm-shell.is-mobile-chat .zuno-dm-timeline-inner {
+    padding-inline: calc(3.2rem + var(--mn-safe-top, 0px)) 0.75rem;
   }
 
   /* Mobile collapsible composer & bottom-right FAB */
@@ -3557,5 +3744,94 @@ mgl-candidates[variant="bar"] {
 }
 
 .zuno-dm-voice-btn.is-danger {
+  color: var(--mn-danger);
+}
+
+.zuno-dm-card.is-menu-target {
+  transform: scale(0.97);
+  box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.38);
+}
+
+.zuno-dm-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 550;
+  background: transparent;
+}
+
+.zuno-dm-ctx-menu {
+  position: fixed;
+  z-index: 551;
+  writing-mode: vertical-lr;
+  -webkit-writing-mode: vertical-lr;
+  text-orientation: mixed;
+  display: flex;
+  flex-direction: column; /* left -> right: 菜单项横向并排 */
+  align-items: stretch;
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-radius: 0.85rem;
+  background: var(--mn-surface);
+  border: 1px solid var(--mn-line-strong);
+  box-shadow: var(--zuno-shadow-lg);
+  box-sizing: border-box;
+}
+
+.zuno-dm-ctx-item {
+  border: 1px solid transparent;
+  border-radius: 0.6rem;
+  padding: 0.55rem 0.42rem;
+  background: var(--zuno-spine-bg);
+  color: var(--mn-text);
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  flex-direction: row; /* 顶部图标 + 下方竖排蒙文 */
+  align-items: center;
+  gap: 0.42rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.zuno-dm-ctx-item svg {
+  writing-mode: horizontal-tb;
+  flex-shrink: 0;
+}
+
+.zuno-dm-ctx-item:hover:not(:disabled) {
+  background: #dbeafe;
+  color: var(--mn-accent-deep);
+}
+
+.zuno-dm-ctx-item:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.zuno-dm-ctx-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.zuno-dm-ctx-item.is-danger {
+  color: var(--mn-danger);
+}
+
+.zuno-dm-ctx-item.is-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.12);
+  color: var(--mn-danger);
+}
+
+[data-theme="dark"] .zuno-dm-card.is-menu-target {
+  box-shadow: 0 0 0 2.5px rgba(96, 165, 250, 0.52);
+}
+
+[data-theme="dark"] .zuno-dm-ctx-item:hover:not(:disabled) {
+  background: rgba(96, 165, 250, 0.22);
+  color: var(--mn-accent-deep);
+}
+
+[data-theme="dark"] .zuno-dm-ctx-item.is-danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.18);
   color: var(--mn-danger);
 }
